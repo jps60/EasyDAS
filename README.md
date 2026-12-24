@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+![EasyDAS: service calibration for Sony CRTs, done by a colorimeter](assets/banner.png)
 
 # EasyDAS
 
@@ -18,6 +18,10 @@ Unpack it, and read READ ME FIRST. For the last three, see also [Linux and macOS
 It runs the adjustment procedures that shipped with Sony's original WinDAS (2002). Where a step says
 "adjust these registers until x, y and Y read this", it does that itself: it shows the pattern, measures,
 moves the registers and repeats until the target is met.
+
+![The Finish page: white, brightness and black of each preset, and how closely the grays follow sRGB](assets/finished.png)
+
+*The readings in these pictures are from a real run on an HP P1130.*
 
 Protocol and file formats come from [WinDAS-Decomp](https://github.com/Shank-Mods/WinDAS-Decomp).
 
@@ -47,7 +51,13 @@ then `python -m easydas` in place of `easydas`.
 
 ## Use
 
-`easydas` opens the window, which leads through connecting, warming up, checking the picture and white balance. It can also show test screens on the CRT. The same things from the command line:
+`easydas` opens the window, which leads through connecting, warming up, checking the picture and white balance. It can also show test screens on the CRT.
+
+| Connect | Set the black level by eye | The rest is automatic |
+|---|---|---|
+| [![The Connect page: monitor, service cable and colorimeter](assets/connect.png)](assets/connect.png) | [![Three examples: too dark, just right, too bright](assets/black-level.png)](assets/black-level.png) | [![The program adjusting 6500K white, with target and reading](assets/running.png)](assets/running.png) |
+
+The same things from the command line:
 
 ```
 easydas import WINDAS.zip             take the chassis data from your copy of WinDAS (once)
