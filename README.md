@@ -4,6 +4,10 @@
 
 Service calibration for Sony-chassis CRT monitors, driven by a colorimeter.
 
+## [⬇ Download EasyDAS.zip](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS.zip)
+
+For Windows 10 and 11. Unpack it and start `EasyDAS.exe`. Nothing has to be installed.
+
 It runs the adjustment procedures that shipped with Sony's original WinDAS (2002). Where a step says
 "adjust these registers until x, y and Y read this", it does that itself: it shows the pattern, measures,
 moves the registers and repeats until the target is met.
@@ -29,8 +33,8 @@ Protocol and file formats come from [WinDAS-Decomp](https://github.com/Shank-Mod
 - A colorimeter. Anything [ArgyllCMS](https://www.argyllcms.com/) supports works. Some, such as the DTP94,
   need ArgyllCMS's USB driver.
 
-Download `easydas.exe` from [Releases](../../releases). It is not signed, so Windows warns about it the first time: compare its
-SHA-256 with the one on the release page, then choose "More info", "Run anyway". Or build it with `tools\build_exe.ps1` (needs Python 3.12), or
+`EasyDAS.exe` is not signed, so Windows warns about it the first time: compare the SHA-256 of the zip with the one on the
+[release page](../../releases/latest), then choose "More info", "Run anyway". Or build it with `tools\build_exe.ps1` (needs Python 3.12), or
 run it from source: `python -m pip install -e .`,
 then `python -m easydas` in place of `easydas`.
 

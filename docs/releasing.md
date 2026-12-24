@@ -3,10 +3,11 @@
 1. Set the version in `easydas/__init__.py` and `pyproject.toml`. Run `python -m pytest`, then `tools\build_exe.ps1`.
 2. Make sure that nothing of Sony's is in it, nor in the history: `git log --all --name-only` must show no `chassis.zip`,
    `.mdl` or `.prc`.
-3. Attach these to the release, next to `easydas.exe`:
+3. Attach `EasyDAS.zip`, always with that name because the README links to it: a folder with `EasyDAS.exe`, a short read-me
+   and both licences. Next to it:
    - the source of ArgyllCMS 2.1.2, `Argyll_V2.1.2_src.zip`. Its licence, the AGPL 3, requires that whoever gets
      `spotread.exe` can get the source too. argyllcms.com only keeps the newest; MacPorts has it:
      https://distfiles.macports.org/argyll/Argyll_V2.1.2_src.zip
    - `easydas/argyll/License.txt`.
-4. Put the SHA-256 of `easydas.exe` in the text. It is not signed, so Windows SmartScreen warns about it.
+4. Put the SHA-256 of the zip in the text. It is not signed, so Windows SmartScreen warns about it.
 5. Do not link to, or attach, a copy of WinDAS.
