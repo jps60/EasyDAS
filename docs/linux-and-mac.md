@@ -15,7 +15,7 @@ load the curve. That part has been tried on Linux and Mac machines without a CRT
 
 ## macOS
 
-- Two downloads: Apple silicon (macOS 14 or later) and Intel (macOS 15 or later).
+- Two downloads: Apple silicon (built for macOS 11 or later, tried on 26) and Intel (built for macOS 10.13 or later, tried on 15).
 - It is not signed by Apple. The first time, open it, then go to System Settings, Privacy & Security, "Open Anyway".
 - macOS does not say whether Night Shift, True Tone or HDR are on. Turn them off for the CRT.
 - macOS does not pass on whether a monitor is analog. If yours is not recognised, choose it and its model on the Connect page.

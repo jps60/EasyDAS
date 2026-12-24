@@ -9,8 +9,8 @@ Service calibration for Sony-chassis CRT monitors, driven by a colorimeter.
 | | | |
 |---|---|---|
 | **[Windows](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS.zip)** | Windows 10 or 11 | used on a real CRT, on Windows 10 |
-| macOS, Apple silicon | on its way: GitHub has to build it first | |
-| **[macOS, Intel](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS-macOS-Intel.zip)** | | new, never used with a real CRT yet |
+| **[macOS, Apple silicon](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS-macOS-Apple-silicon.zip)** | macOS 11 or later | new, never used with a real CRT yet |
+| **[macOS, Intel](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS-macOS-Intel.zip)** | macOS 10.13 or later | new, never used with a real CRT yet |
 | **[Linux](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS-linux.tar.gz)** | 64-bit Intel or AMD, X11 session | new, never used with a real CRT yet |
 
 Unpack it, and read READ ME FIRST. For the last three, see also [Linux and macOS](docs/linux-and-mac.md).
