@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "easydas"
+version = "0.1.0b1"
+description = "Colorimeter-driven service calibration for Sony-chassis CRT monitors"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { file = "LICENSE" }
+dependencies = ["pyserial>=3.5"]
+
+[project.optional-dependencies]
+dev = ["pytest", "pyinstaller"]
+
+[project.scripts]
+easydas = "easydas.cli:main"
+
+[tool.setuptools]
+packages = ["easydas", "easydas.colorimeters"]
+
+[tool.setuptools.package-data]
+easydas = ["manifest.txt", "argyll/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

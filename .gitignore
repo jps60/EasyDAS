@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+backups/
+# Sony's files: never commit them
+chassis.zip
+*.mdl
+*.prc

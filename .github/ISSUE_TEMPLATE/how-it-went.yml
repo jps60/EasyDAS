@@ -1,0 +1,28 @@
+name: How it went on my monitor
+description: It worked, it did not, or something in between. Both help.
+body:
+  - type: input
+    id: model
+    attributes: {label: Monitor, description: "The model on the label at the back", placeholder: Sony GDM-F520}
+    validations: {required: true}
+  - type: input
+    id: meter
+    attributes: {label: Colorimeter and serial adapter, placeholder: "i1Display Pro, FT232 TTL adapter"}
+    validations: {required: true}
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options: [It finished and looks good, It finished but looks wrong, It stopped and put the old settings back, It never got started]
+    validations: {required: true}
+  - type: textarea
+    id: eye
+    attributes:
+      label: What do you see?
+      description: "Blacks too dark or too bright? Shadows lost? A tint? Any clicks, pops or the picture jumping?"
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "The newest file in the folder EasyDAS\\logs in your user folder. It can contain your Windows user name: remove it if you mind."
+      render: text
