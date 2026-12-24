@@ -6,7 +6,7 @@ Service calibration for Sony-chassis CRT monitors, driven by a colorimeter.
 
 ## [⬇ Download EasyDAS.zip](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS.zip)
 
-For Windows 10 and 11. Unpack it and start `EasyDAS.exe`. Nothing has to be installed.
+Unpack it and start `EasyDAS.exe`. Tested on Windows 10; Windows 11 should work too.
 
 It runs the adjustment procedures that shipped with Sony's original WinDAS (2002). Where a step says
 "adjust these registers until x, y and Y read this", it does that itself: it shows the pattern, measures,
