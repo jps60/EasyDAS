@@ -8,6 +8,7 @@ Differences from the original, all on purpose (see "S1" in the decompilation's r
 """
 from __future__ import annotations
 
+import sys
 import time
 from typing import Callable, Protocol
 
@@ -48,7 +49,9 @@ class SerialTransport:
             self._s.port = port
             self._s.open()
         except (serial.SerialException, OSError) as e:
-            raise CommError(f"Cannot open {port}: {e}") from e
+            hint = (". Your user may not use serial ports yet: run  sudo usermod -aG dialout $USER  (on Arch: uucp), then log out and in"
+                    if sys.platform.startswith("linux") and "ermission" in str(e) else "")
+            raise CommError(f"Cannot open {port}: {e}{hint}") from e
         self._errors = (serial.SerialException, OSError)
 
     @property

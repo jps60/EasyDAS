@@ -1,8 +1,11 @@
 """A small set of widgets, as dark as can still be read: every bit of light in the room hides the CRT's blacks."""
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from tkinter import ttk
+
+from . import fonts
 
 BG, SIDE, CARD, LINE = "#000000", "#000000", "#0a0a0b", "#1c1c1f"
 TEXT, MUTED, ACCENT = "#a3a3a8", "#717176", "#3f68ad"
@@ -12,7 +15,7 @@ MARKS = {"good": ("✓", GOOD), "warn": ("!", WARN), "bad": ("✕", BAD), "busy"
 
 
 def font(size=10, bold=False):
-    return ("Segoe UI Semibold" if bold else "Segoe UI", size)
+    return fonts.strong(size) if bold else fonts.plain(size)
 
 
 def setup(root: tk.Tk) -> float:
@@ -36,7 +39,7 @@ def setup(root: tk.Tk) -> float:
                  lightcolor=LINE, darkcolor=LINE)
     st.map("Page.Vertical.TScrollbar", background=[("disabled", BG), ("active", "#2c2c31")], arrowcolor=[("disabled", BG)],
            bordercolor=[("disabled", BG)], lightcolor=[("disabled", BG)], darkcolor=[("disabled", BG)])
-    for opt, v in (("background", CARD), ("foreground", TEXT), ("selectBackground", ACCENT), ("font", "{Segoe UI} 10")):
+    for opt, v in (("background", CARD), ("foreground", TEXT), ("selectBackground", ACCENT), ("font", f"{{{fonts.FACE}}} 10")):
         root.option_add(f"*TCombobox*Listbox.{opt}", v)
     return k
 

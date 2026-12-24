@@ -1,0 +1,22 @@
+EasyDAS for macOS (beta)
+Calibrates Sony-chassis CRT monitors with a colorimeter.
+
+BEFORE YOU START
+  * This Mac version has never been used with a real CRT yet. It is made
+    from the Windows version, which has. Use it at your own risk, and keep
+    the backups that it makes.
+  * A CRT holds lethal voltage inside, also when it is unplugged.
+
+START
+  1. Move EasyDAS to your Applications folder and open it.
+  2. macOS will refuse, because it is not signed by Apple. Then open System
+     Settings, Privacy & Security, scroll down, and press "Open Anyway".
+     If it says that the program is damaged, open Terminal and run:
+       xattr -dr com.apple.quarantine /Applications/EasyDAS.app
+  3. Turn off Night Shift, True Tone and HDR for the CRT.
+
+You also need your own copy of Sony's WinDAS 11.690.126, a colorimeter and
+a USB to TTL serial adapter.
+
+Instructions:         https://github.com/jps60/EasyDAS
+Tell how it went:     https://github.com/jps60/EasyDAS/issues

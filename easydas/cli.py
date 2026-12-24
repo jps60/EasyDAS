@@ -5,6 +5,7 @@ import argparse
 import json
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from . import EasyDasError, __version__, backup, colorimeters, colors, curve, displays, session
@@ -181,7 +182,8 @@ def cmd_restore(a):
             return
         mon = Monitor(t, md.bus, True)
         connect(mon, md.chassis)
-        r = backup.restore_registers(mon, md, Path(a.file), a.save)
+        with session.mode_of(Path(a.file), print, time.sleep):
+            r = backup.restore_registers(mon, md, Path(a.file), a.save)
     finally:
         t.close()
     if not a.save and r.changed:
@@ -247,7 +249,7 @@ def cmd_calibrate(a):
 
         t = _transport(a)
         t.close()
-        res = ai.run_alone(md, a.port, crt, procs, a.colorimeter, options=dict(o.split("=", 1) for o in a.option))
+        res = ai.run_alone(md, a.port, crt, procs, a.colorimeter, options=dict(o.split("=", 1) for o in a.option), g2=a.g2)
         return _report(res)
     t = _transport(a)
     window, covers = None, session.covers_everything(all_)
@@ -265,7 +267,8 @@ def cmd_calibrate(a):
             human = session.HumanOperator(ui, window, covers, col)
             op = AutoOperator(col, human, session.signal_changer(crt.device, window, human, print))
             op.place = lambda: session.place_meter(prompt, window, col)
-            res = session.calibrate(md, mon, procs, op, window, ui, on_step=lambda s: guard())
+            res = session.calibrate(md, mon, procs, op, window, ui, on_step=lambda s: guard(),
+                                    mode_back=lambda: displays.restore_mode(crt.device))
     finally:
         if window:
             window.close()
@@ -325,6 +328,8 @@ def cmd_tool(a):
     except ValueError as e:
         raise EasyDasError(f"The arguments are not JSON: {e}") from None
     print(json.dumps(out, indent=1, ensure_ascii=False))
+    if out.get("finished") is False:
+        raise EasyDasError(out["error"])
 
 
 def cmd_curve(a):
@@ -399,6 +404,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("what", nargs="?", default="status", choices=["status", "on", "off", "watch"])
     c = add("calibrate", cmd_calibrate, "back up, then run procedures", "data", "port", "col")
     c.add_argument("procedure", nargs="*", help="for example cr1_wb. Default: the model's white balance")
+    c.add_argument("--g2", type=int, choices=range(40, 221), metavar="40..220", help="with --unattended: start from this black "
+                   "level instead of searching for it")
     c.add_argument("--unattended", action="store_true", help="the colorimeter is on the screen already: ask nothing, and put "
                    "all back if anything is unclear")
     c.add_argument("--yes", action="store_true", help="do not ask before starting")

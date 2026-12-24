@@ -1,6 +1,7 @@
 """What the command line and the GUI have in common: finding things, the human operator, calibrating."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -77,7 +78,8 @@ def say_hello(t, md: ModelData | None) -> str:
 def list_ports() -> list[tuple[str, str]]:
     from serial.tools import list_ports as lp
 
-    return [(p.device, p.description) for p in sorted(lp.comports())]
+    # Linux lists ports that the PC does not have. Those say nothing about themselves
+    return [(p.device, p.description) for p in sorted(lp.comports()) if not (p.device.startswith("/dev/ttyS") and p.hwid == "n/a")]
 
 
 def find_port(log: Callable[[str], None] = print, open_port=SerialTransport) -> str:
@@ -278,11 +280,15 @@ def unfinished(folder: Path | None = None) -> Path | None:
 def calibrate(md: ModelData, mon: Monitor, procedures: list[Procedure], operator, display, ui: Ui,
               log: Callable[[str], None] = print, sleep=time.sleep, backup_folder: Path | None = None,
               on_step: Callable[[object], None] = lambda step: None,
-              on_phase: Callable[[str, float], None] = lambda phase, part: None) -> Result:
+              on_phase: Callable[[str, float], None] = lambda phase, part: None,
+              mode_back: Callable[[], None] = lambda: None) -> Result:
     """Check, back up, unlock, run. The monitor stays read-only until the backup is on disk.
 
     on_phase is told what is going on, with how far it is from 0 to 1: backup, run, write and check (while
     putting the old settings back), unlock.
+
+    mode_back returns the PC to the video mode from before. The monitor's size and position settings are those of the mode
+    it shows, so a backup must be put back in the mode that it was made in.
     """
     if not procedures:
         raise EasyDasError("No procedure was chosen")
@@ -332,6 +338,8 @@ def calibrate(md: ModelData, mon: Monitor, procedures: list[Procedure], operator
         if ui.confirm_restore("The calibration did not finish, so the monitor holds a mix of old and new settings. "
                               "Put the old settings back now?"):
             stopped.monitor = "back"  # what became of the monitor, for whoever catches this
+            mode_back()
+            sleep(4)  # it takes the monitor a moment to lock, and to recall that mode's size
             put_back(md, mon, path, log, sleep, on_phase, backup_folder)
         else:
             stopped.monitor = "mixed"
@@ -349,13 +357,37 @@ def calibrate(md: ModelData, mon: Monitor, procedures: list[Procedure], operator
     return Result(path, list(getattr(operator, "results", [])), list(getattr(operator, "notes", [])), checks, tone)
 
 
+@contextmanager
+def mode_of(path: Path, log, sleep):
+    """The PC in the video mode that a backup was made in: size and position in it are those of that mode."""
+    try:
+        want = json.loads(Path(path).read_text(encoding="utf-8")).get("mode")
+    except (OSError, ValueError):
+        want = None  # restore_registers says what is wrong with the file
+    now, crt = curve.video_mode() if want else None, curve.chosen()
+    if not now or not crt or abs(now[2] - want[2]) <= 1 and now[:2] == want[:2]:
+        yield
+        return
+    if displays.set_mode(crt.device, *want):
+        log(f"  video mode {want[0]} x {want[1]} at {want[2]} Hz, which this backup was made in")
+        sleep(4)
+        try:
+            yield
+        finally:
+            displays.restore_mode(crt.device)
+    else:
+        log(f"  NOTE: this backup was made at {want[0]} x {want[1]}, {want[2]} Hz. The size of the picture may need adjusting now")
+        yield
+
+
 def put_back(md: ModelData, mon: Monitor, path: Path, log=print, sleep=time.sleep,
              on_phase=lambda phase, part: None, backup_folder: Path | None = None) -> backup.Restored:
     """Restore a backup for good. Raises Unfinished, with instructions, if that did not work."""
     marker(backup_folder).parent.mkdir(parents=True, exist_ok=True)  # if this is cut off, the next start offers it again
     marker(backup_folder).write_text(f"{path}\n{os.getpid()}\n", encoding="utf-8")
     try:
-        r = backup.restore_registers(mon, md, path, True, log, sleep, lambda what, i, n: on_phase(what, i / n))
+        with mode_of(path, log, sleep):
+            r = backup.restore_registers(mon, md, path, True, log, sleep, lambda what, i, n: on_phase(what, i / n))
     except EasyDasError as e:
         raise Unfinished(f"The old settings are NOT all back: {e}. Leave the monitor on, check the cable, and put "
                          "them back again") from e

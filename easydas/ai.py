@@ -83,7 +83,7 @@ class Nobody:
         return True
 
 
-def run_alone(md, port, crt, procs, driver="argyll", log=print, stop=lambda: False, tone="sRGB", options=None, on_step=None):
+def run_alone(md, port, crt, procs, driver="argyll", log=print, stop=lambda: False, tone="sRGB", options=None, on_step=None, g2=None):
     """A whole calibration with the colorimeter already on the screen. Anything unclear stops it and puts all back."""
     ui = Nobody(log)
     if bad := [f for f in colors.check(crt.device) if f.state == "block"]:
@@ -106,6 +106,7 @@ def run_alone(md, port, crt, procs, driver="argyll", log=print, stop=lambda: Fal
             human = session.HumanOperator(ui, window, False, col)
             op = AutoOperator(col, human, session.signal_changer(crt.device, window, human, log), log=log)
             op.tone = tone if tone in curve.TONES else ""
+            op.alone, op.start_g2 = True, g2
             op.place = lambda: session.place_meter(lambda text: None, window, col, log, strict=True)
             real = op.measure
 
@@ -119,7 +120,8 @@ def run_alone(md, port, crt, procs, driver="argyll", log=print, stop=lambda: Fal
                 guard()
                 if on_step and s.name:
                     on_step(s.name)
-            res = session.calibrate(md, Monitor(t, md.bus), procs, op, window, ui, log, on_step=step)
+            res = session.calibrate(md, Monitor(t, md.bus), procs, op, window, ui, log, on_step=step,
+                                    mode_back=lambda: displays.restore_mode(crt.device))
     finally:
         if window:
             window.close()
@@ -456,8 +458,11 @@ class Assistant:
 
     @tool("save", "Run the whole automatic white balance, about 20 to 25 minutes: colors, black level and curve. It saves by itself. "
                   "The colorimeter must already be flat on the middle of the CRT, the monitor warm, and the room dark: ask the person. Returns at "
-                  "once. Follow it with job.")
-    def calibrate(self):
+                  "once. Follow it with job. g2: a black level that is known to be about right, to start from; otherwise it is searched.",
+          _schema(g2={"type": "integer", "minimum": 40, "maximum": 220}))
+    def calibrate(self, g2=None):
+        if g2 is not None and not 40 <= g2 <= 220:
+            raise EasyDasError("g2 must be from 40 to 220")
         if self.before is not None:
             raise EasyDasError("Save or undo the changes of this session first")
         crt = self._crt()
@@ -477,7 +482,7 @@ class Assistant:
         def body():
             try:
                 res = run_alone(md, port, crt, [proc], self.saved_settings.get("colorimeter") or "argyll", self.log, stop,
-                                self.saved_settings.get("tone", "sRGB"))
+                                self.saved_settings.get("tone", "sRGB"), g2=g2)
                 self.job_result = {"finished": True, **summary(res)}
             except Exception as e:
                 self.job_result = {"finished": False, "error": str(e) or repr(e),

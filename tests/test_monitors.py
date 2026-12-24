@@ -46,7 +46,6 @@ def made(level, d):
 def card(monkeypatch):
     seen = {}
     monkeypatch.setattr(curve, "load", lambda device, luts: seen.__setitem__(device, luts[0][5]) or True)
-    monkeypatch.setattr(curve.sys, "platform", "win32")
     return seen
 
 
@@ -87,3 +86,80 @@ def test_a_monitor_without_a_curve_is_left_alone(card, monkeypatch):
     curve.use(a)
     curve.adopt(made(0.1, a))
     assert "D2" not in card
+
+
+def test_names_are_held_until_let_go():
+    import subprocess
+    import sys
+
+    from easydas import locks
+    name = "EasyDAS-test-lock"
+    p = subprocess.Popen([sys.executable, "-c", f"from easydas import locks; h = locks.hold({name!r}); print(bool(h), flush=True); input()"],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert p.stdout.readline().strip() == "True" and locks.held(name) and locks.hold(name) is None
+    p.kill()
+    p.wait()
+    assert not locks.held(name) and locks.hold(name)
+
+
+@pytest.mark.parametrize("system", ["linux", "darwin"])
+def test_what_starts_at_login(tmp_path, monkeypatch, system):
+    import plistlib
+    import shlex
+    monkeypatch.setattr(curve.sys, "platform", system)
+    text = curve._login_text(["/home/a b/EasyDAS", "curve", "watch"])
+    got = (plistlib.loads(text.encode())["ProgramArguments"] if system == "darwin" else
+           shlex.split(next(x for x in text.splitlines() if x.startswith("Exec="))[5:]))
+    assert got == ["/home/a b/EasyDAS", "curve", "watch"]
+
+
+def test_xrandr_list():
+    if __import__("sys").platform != "linux":
+        pytest.skip("X11")
+    from easydas import x11
+    text = """Screen 0: minimum 320 x 200
+VGA-1 connected primary 1600x1200+0+0 (normal left inverted) 388mm x 291mm
+   1600x1200     85.00*+  75.00
+   1024x768      85.00    60.00
+DP-1 connected 2560x1440+1600+0
+   2560x1440     59.95*+
+"""
+    assert x11._listed(text, "VGA-1") == [(1600, 1200, "85.00", True), (1600, 1200, "75.00", False), (1024, 768, "85.00", False),
+                                          (1024, 768, "60.00", False)]
+
+
+def test_the_screens_of_this_machine():
+    found = displays.list_displays()
+    assert found and all(d.rect[2] > 0 for d in found)
+    assert displays.current_rect(found[0].device) == found[0].rect
+    with displays.keep_awake():
+        pass
+
+
+def test_a_colorimeter_that_keeps_misreading():
+    from easydas.colorimeters import ColorimeterError
+    from easydas.colorimeters.argyll import Argyll
+    a = Argyll(prompt=lambda t: pytest.fail("the person cannot help with this"), timeout=2)
+    a._key = lambda k: setattr(a, "_buf", a._buf + "Got 'Misread' error. Hit Esc or Q to give up, any other key to retry:")
+    a._key(" ")
+    with pytest.raises(ColorimeterError, match="(?i)misread"):
+        a._until_ready()
+
+
+def test_a_backup_goes_back_in_its_own_video_mode(tmp_path, monkeypatch):
+    from easydas import session
+    crt, did = Display("D1", (0, 0, 1024, 768), 85, True, None, "p"), []
+    monkeypatch.setattr(displays, "list_displays", lambda: [crt])
+    monkeypatch.setattr(displays, "set_mode", lambda *a: did.append(a) or a[1] != 1)
+    monkeypatch.setattr(displays, "restore_mode", lambda d: did.append("back"))
+    curve.use(crt)
+    said = []
+    for mode, want in (([1024, 768, 85], []), (None, []), ([1440, 1080, 90], [("D1", 1440, 1080, 90), "here", "back"]),
+                       ([1, 1, 1], [("D1", 1, 1, 1), "here"])):
+        did.clear()
+        (tmp_path / "b.json").write_text(json.dumps({"mode": mode}))
+        with session.mode_of(tmp_path / "b.json", said.append, lambda s: None):
+            if want:
+                did.append("here")
+        assert did == want
+    assert "may need adjusting" in said[-1]

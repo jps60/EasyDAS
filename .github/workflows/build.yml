@@ -1,0 +1,70 @@
+name: Build
+on:
+  push:
+    branches: [main, port]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: linux, os: ubuntu-22.04, argyll: linux_x86_64_bin, sha: 0d1da052de22396f4141c5ca3ee0c17a434bc142048a327dd86565a9f20d0c13}
+          - {name: macOS-Apple-silicon, os: macos-latest, argyll: macOS11_arm64_bin, sha: b1f27d638ddca054db3f5ff866410d5b36f179770cee5591f116352b1853d957}
+          - {name: macOS-Intel, os: macos-15-intel, argyll: osx10.6_x86_64_bin, sha: 69fcab29d555890434e90c91f7a2b86f0a21551f194dd816a8681d0f7e99a01d}
+          - {name: windows, os: windows-latest}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}
+      - name: What a Linux desktop has
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb x11-xserver-utils imagemagick libxss1 libxrandr2 fonts-noto-core openbox strace
+      - name: Install
+        run: python -m pip install -e .[dev]
+      - name: Tests
+        timeout-minutes: 12
+        if: runner.os == 'Windows'
+        run: python -X faulthandler -m pytest -v -o faulthandler_timeout=60
+      - name: Tests
+        timeout-minutes: 12
+        if: runner.os == 'macOS'
+        run: python -X faulthandler -m pytest -v -o faulthandler_timeout=60 --ignore=tests/test_gui.py
+      - name: Tests of the window
+        timeout-minutes: 15
+        if: runner.os == 'macOS' && !cancelled()
+        run: python tools/each_window_test.py
+      - name: Tests
+        timeout-minutes: 12
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1600x1200x24" python -X faulthandler -m pytest -v -o faulthandler_timeout=60
+      - name: Build
+        id: build
+        if: runner.os != 'Windows' && !cancelled()
+        run: bash tools/build_unix.sh "${{ matrix.name }}" "${{ matrix.argyll }}" "${{ matrix.sha }}"
+      - name: Try the packaged program
+        timeout-minutes: 6
+        if: runner.os == 'Linux' && !cancelled() && steps.build.outcome == 'success'
+        run: xvfb-run -a -s "-screen 0 1600x1200x24" bash -c 'openbox & sleep 1; python tools/smoke.py dist/EasyDAS/EasyDAS'
+      - name: Try the packaged program
+        timeout-minutes: 6
+        if: runner.os == 'macOS' && !cancelled() && steps.build.outcome == 'success'
+        run: python tools/smoke.py dist/EasyDAS.app/Contents/MacOS/EasyDAS
+      - uses: actions/upload-artifact@v5
+        if: runner.os != 'Windows' && !cancelled()
+        with:
+          name: EasyDAS-${{ matrix.name }}
+          path: |
+            dist/EasyDAS-*.zip
+            dist/EasyDAS-*.tar.gz
+            dist/shots

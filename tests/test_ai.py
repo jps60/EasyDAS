@@ -124,7 +124,20 @@ def test_saved_changes_stay(rig):
     assert rig.regs("G2") == before + 5
 
 
-def test_a_whole_calibration_alone(rig):
+@pytest.mark.parametrize("g2", [90, 110, 150, 185])
+def test_a_whole_calibration_alone(rig, g2):
+    """Sony's reset leaves G2 far too low, and nobody is there to raise it. This tube needs about 125."""
+    mon = Monitor(rig.sim, rig._md().bus, True)
+    mon.write(mon.bus.by_name("G2").handle, 150)
+    real = rig.sim.send
+
+    def send(pkt):
+        real(pkt)
+        hit = rig.sim._match(pkt)
+        if hit and hit[0].id == 4 and hit[1] == 16:  # All Reset
+            r = mon.reg(mon.bus.by_name("G2").handle)
+            rig.sim._keys(r, g2)
+    rig.sim.send = send
     ai.allow("save")
     assert rig.call("calibrate", {})["started"] == "cr1_wb"
     with pytest.raises(EasyDasError, match="is running"):
@@ -194,3 +207,24 @@ def test_the_protocol(rig):
     assert got[4]["result"]["isError"] and "not allowed" in got[4]["result"]["content"][0]["text"]
     assert not got[5]["result"]["isError"] and "value" in got[5]["result"]["content"][0]["text"]
     assert got[6]["result"]["isError"] and got[7]["result"] == {} and len(got) == 8
+
+
+def test_a_known_black_level_is_used(rig):
+    ai.allow("save")
+    with pytest.raises(EasyDasError, match="40 to 220"):
+        rig.call("calibrate", {"g2": 5})
+    rig.call("calibrate", {"g2": 121})
+    rig.job.join(120)
+    assert rig.job_result["good"] and any("G2 121, as given" in x for x in rig.job_log), rig.job_result
+
+
+def test_the_video_mode_goes_back_before_the_settings(rig, monkeypatch):
+    """The monitor keeps a size for each mode. Put back in the wrong one, they get mixed up."""
+    order, real = [], backup.restore_registers
+    monkeypatch.setattr(displays, "restore_mode", lambda d: order.append("mode"))
+    monkeypatch.setattr(backup, "restore_registers", lambda *a, **k: order.append("settings") or real(*a, **k))
+    ai.allow("save")
+    rig.stopping.is_set = lambda: any("Drive (9300K)" in x for x in rig.job_log)
+    rig.call("calibrate", {"g2": 125})
+    rig.job.join(60)
+    assert "back" in rig.job_result["monitor"] and order[:2] == ["mode", "settings"]

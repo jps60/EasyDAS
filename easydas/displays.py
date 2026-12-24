@@ -1,4 +1,6 @@
-"""Finds the attached monitors, their EDID and their position on the desktop (Windows only)."""
+"""Finds the attached monitors, their EDID and their position on the desktop.
+
+What is here is for Windows. x11.py and mac.py replace those functions at the end of this file."""
 from __future__ import annotations
 
 import ctypes
@@ -92,7 +94,7 @@ class DevMode(ctypes.Structure):
 
 def _user32():
     if sys.platform != "win32":
-        raise EasyDasError("Monitor detection needs Windows")
+        raise EasyDasError("This needs Windows")
     return ctypes.WinDLL("user32", use_last_error=True)
 
 
@@ -144,6 +146,8 @@ def current_rect(device: str) -> tuple[int, int, int, int]:
 
 
 def dpi_aware() -> None:
+    if sys.platform != "win32":
+        return
     try:
         ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)
     except (OSError, AttributeError):
@@ -234,3 +238,29 @@ def linear_gamma(device: str):
         if saved:
             gdi.SetDeviceGammaRamp(dc, old)
         gdi.DeleteDC(dc)
+
+
+def set_gamma(device: str, luts) -> bool:
+    """Put curves (three times 256 steps, 0 to 1) in the video card, unless they are there already."""
+    g = ctypes.WinDLL("gdi32")
+    g.CreateDCW.restype = w.HDC
+    for f in (g.GetDeviceGammaRamp, g.SetDeviceGammaRamp):
+        f.argtypes = [w.HDC, ctypes.c_void_p]
+    g.DeleteDC.argtypes = [w.HDC]
+    dc = g.CreateDCW(device, device, None, None)
+    if not dc:
+        return False
+    try:
+        want, have = (ctypes.c_ushort * 768)(*[round(v * 65535) for lut in luts for v in lut]), (ctypes.c_ushort * 768)()
+        if g.GetDeviceGammaRamp(dc, have) and max(abs(a - b) for a, b in zip(want, have)) < 300:
+            return True
+        return bool(g.SetDeviceGammaRamp(dc, want))
+    finally:
+        g.DeleteDC(dc)
+
+
+# ---------------------------------------------------------------- the other systems
+if sys.platform == "darwin":
+    from .mac import current_rect, keep_awake, linear_gamma, list_displays, restore_mode, set_gamma, set_mode  # noqa: F811
+elif sys.platform != "win32":
+    from .x11 import current_rect, keep_awake, linear_gamma, list_displays, restore_mode, set_gamma, set_mode  # noqa: F811

@@ -22,9 +22,14 @@ from ctypes import wintypes as w
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import alive
+from . import alive, clean_env
 
 NOTE = Path.home() / "EasyDAS" / "colors-to-put-back.json"
+
+# The same on Linux and macOS, by the name of the process
+OTHER_APPS = {"redshift": "Redshift", "redshift-gtk": "Redshift", "gammastep": "Gammastep", "wlsunset": "wlsunset", "xflux": "f.lux",
+              "xfluxd": "f.lux", "flux": "f.lux", "displaycal-apply-profiles": "DisplayCAL's profile loader", "lunar": "Lunar",
+              "sct": "sct", "f.lux": "f.lux"}
 
 APPS = {"flux.exe": "f.lux", "lightbulb.exe": "LightBulb", "iris.exe": "Iris", "irismini.exe": "Iris mini",
         "sunsetscreen.exe": "SunsetScreen", "careueyes.exe": "CareUEyes", "gammy.exe": "Gammy",
@@ -80,7 +85,19 @@ def color_filter() -> bool:
         return False
 
 
+def _say(*command) -> str:
+    """What a program of the system prints, or nothing."""
+    try:
+        return subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=10, env=clean_env(),
+                              stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def running_apps() -> list[str]:
+    if sys.platform != "win32":
+        names = {line.strip().rsplit("/", 1)[-1].lower() for line in _say("ps", "-A", "-o", "comm=").splitlines()}
+        return sorted({OTHER_APPS[n] for n in names if n in OTHER_APPS})
     try:
         text = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True, errors="replace",
                               timeout=20, creationflags=0x08000000).stdout
@@ -210,10 +227,39 @@ def amd_set(device: str, values: dict[int, int]) -> bool:
 
 
 # ---------------------------------------------------------------- all together
+def _check_apps() -> list[Finding]:
+    apps = running_apps()
+    return [Finding("block", " and ".join(apps), "Running. It changes the colors, so quit it completely")] if apps else []
+
+
+def _check_linux() -> list[Finding]:
+    from . import x11
+
+    out = []
+    if x11.wayland():
+        out.append(Finding("block", "Wayland", "This desktop runs on Wayland, which does not let programs set the video card's curves. Log "
+                           "out, and choose an X11 (Xorg) session on the login screen"))
+    if _say("gsettings", "get", "org.gnome.settings-daemon.plugins.color", "night-light-enabled") == "true":
+        out.append(Finding("block", "Night Light", "On in the desktop's settings, Displays. Turn it off"))
+    for tool in ("kreadconfig6", "kreadconfig5"):
+        if _say(tool, "--file", "kwinrc", "--group", "NightColor", "--key", "Active") == "true":
+            out.append(Finding("block", "Night Color", "On in the desktop's settings, Display. Turn it off"))
+            break
+    out += _check_apps()
+    out.append(Finding("look", "Video driver", "This program cannot read its color settings. If you ever changed them, for example in "
+                       "nvidia-settings, set them to default"))
+    return out
+
+
+def _check_mac() -> list[Finding]:
+    return [Finding("look", "Night Shift and True Tone", "macOS does not tell if they are on. Turn both off in System Settings, Displays"),
+            Finding("look", "HDR", "If the CRT has this switch in System Settings, Displays, turn it off"), *_check_apps()]
+
+
 def check(device: str) -> list[Finding]:
     """What changes colors on this display right now."""
     if sys.platform != "win32":
-        return []
+        return _check_mac() if sys.platform == "darwin" else _check_linux()
     out = []
     on = night_light()
     if on is None:

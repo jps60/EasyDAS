@@ -9,7 +9,6 @@ whenever a game, a new resolution or another program throws it out. It keeps awa
 """
 from __future__ import annotations
 
-import ctypes
 import json
 import math
 import os
@@ -21,11 +20,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import EasyDasError
+from . import EasyDasError, clean_env, locks
 
 FOLDER = Path.home() / "EasyDAS" / "curves"
 RUN_KEY, RUN_NAME = r"Software\Microsoft\Windows\CurrentVersion\Run", "EasyDAS curve"
-WATCHING, PATTERNS = "EasyDAS-curve-watch", "EasyDAS-patterns"  # names of system-wide mutexes
+WATCHING, PATTERNS = "EasyDAS-curve-watch", "EasyDAS-patterns"  # see locks.py
 FLAT = [[i / 255 for i in range(256)]] * 3
 
 
@@ -145,43 +144,11 @@ class Curve:
                 for lv, want, got, tint in bad]
 
 
-# ---------------------------------------------------------------- the video card
-def _gdi():
-    from ctypes import wintypes as w
-
-    g = ctypes.WinDLL("gdi32")
-    g.CreateDCW.restype = w.HDC
-    for f in (g.GetDeviceGammaRamp, g.SetDeviceGammaRamp):
-        f.argtypes = [w.HDC, ctypes.c_void_p]
-    g.DeleteDC.argtypes = [w.HDC]
-    return g
-
-
 def load(device: str, luts) -> bool:
     """Put curves in the video card, unless they are there already."""
-    g = _gdi()
-    dc = g.CreateDCW(device, device, None, None)
-    if not dc:
-        return False
-    try:
-        want, have = (ctypes.c_ushort * 768)(*[round(v * 65535) for lut in luts for v in lut]), (ctypes.c_ushort * 768)()
-        if g.GetDeviceGammaRamp(dc, have) and max(abs(a - b) for a, b in zip(want, have)) < 300:
-            return True
-        return bool(g.SetDeviceGammaRamp(dc, want))
-    finally:
-        g.DeleteDC(dc)
+    from . import displays
 
-
-def _mutex(name: str, create: bool):
-    k = ctypes.WinDLL("kernel32", use_last_error=True)
-    k.CreateMutexW.restype = k.OpenMutexW.restype = ctypes.c_void_p
-    if create:
-        h = k.CreateMutexW(None, False, name)
-        return h if ctypes.get_last_error() != 183 else None  # somebody has it already
-    h = k.OpenMutexW(0x100000, False, name)
-    if h:
-        k.CloseHandle(ctypes.c_void_p(h))
-    return h
+    return displays.set_gamma(device, luts)
 
 
 # ---------------------------------------------------------------- the active curves, one per monitor
@@ -191,6 +158,21 @@ _who = None  # the monitor that active(), adopt() and switch() are about
 def use(display) -> None:
     global _who
     _who = display
+
+
+def chosen():
+    return _who
+
+
+def video_mode() -> list[int] | None:
+    """[width, height, Hz] that the monitor in question shows now."""
+    from . import displays
+
+    try:
+        d = next((d for d in displays.list_displays() if _who and d.device == _who.device), None)
+    except (EasyDasError, OSError):
+        return None
+    return [d.rect[2], d.rect[3], d.refresh] if d else None
 
 
 def _docs() -> dict[Path, dict]:
@@ -303,7 +285,7 @@ def _load_on(doc: dict, luts) -> None:
     from . import displays
 
     try:
-        for d in displays.list_displays() if sys.platform == "win32" else ():
+        for d in displays.list_displays():
             if _fits(doc, d) and (doc["monitor"] or d == displays.find_crt([d])):
                 load(d.device, luts)
     except (OSError, EasyDasError):
@@ -315,7 +297,7 @@ def apply_now() -> None:
     from . import displays
 
     try:
-        for d in displays.list_displays() if sys.platform == "win32" else ():
+        for d in displays.list_displays():
             hit = _find(d)
             if hit and hit[1]["on"] and (hit[1]["monitor"] or d == displays.find_crt([d])):
                 load(d.device, hit[1]["luts"])
@@ -327,17 +309,17 @@ def apply_now() -> None:
 def _loader() -> Path:
     """A copy of the packaged program for the background: the one that was downloaded can be moved or replaced."""
     me = Path(sys.executable)
-    if me.parent.name == "loader":
+    if me.parent.name == "loader" or sys.platform == "darwin":  # a Mac program is a folder, and can be replaced while it runs
         return me
     st = me.stat()
-    own = FOLDER.parent / "loader" / f"easydas-{st.st_size:x}-{int(st.st_mtime):x}.exe"
+    own = FOLDER.parent / "loader" / f"easydas-{st.st_size:x}-{int(st.st_mtime):x}{'.exe' if sys.platform == 'win32' else ''}"
     if not own.exists():
         own.parent.mkdir(parents=True, exist_ok=True)
         part = own.with_suffix(".part")
-        shutil.copyfile(me, part)
+        shutil.copy(me, part)
         os.replace(part, own)
     (own.parent / "current.txt").write_text(own.name, encoding="utf-8")
-    for old in own.parent.glob("easydas-*.exe"):
+    for old in own.parent.glob("easydas-*"):
         if old != own:
             try:
                 old.unlink()
@@ -347,7 +329,7 @@ def _loader() -> Path:
 
 
 def _outdated() -> bool:
-    if not getattr(sys, "frozen", False):
+    if not getattr(sys, "frozen", False) or sys.platform == "darwin":
         return False
     try:
         return (FOLDER.parent / "loader" / "current.txt").read_text(encoding="utf-8") != Path(sys.executable).name
@@ -363,8 +345,31 @@ def _command() -> list[str]:
     return [str(quiet if quiet.exists() else exe), "-m", "easydas", "curve", "watch"]
 
 
+def _login_item() -> Path:
+    """The file that makes the system start something at login. Not on Windows."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "LaunchAgents" / "easydas.curve.plist"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart" / "easydas-curve.desktop"
+
+
+def _login_text(command: list[str]) -> str:
+    if sys.platform == "darwin":
+        import plistlib
+
+        return plistlib.dumps({"Label": "easydas.curve", "ProgramArguments": command, "RunAtLoad": True,
+                               "ProcessType": "Interactive"}).decode()
+    quoted = " ".join('"' + re.sub(r'(["`$\\])', r"\\\1", c).replace("%", "%%") + '"' for c in command)
+    return f"[Desktop Entry]\nType=Application\nName=EasyDAS curve\nExec={quoted}\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
+
+
 def autostart(on: bool) -> None:
     if sys.platform != "win32":
+        item = _login_item()
+        if on:
+            item.parent.mkdir(parents=True, exist_ok=True)
+            item.write_text(_login_text(_command()), encoding="utf-8")
+        else:
+            item.unlink(missing_ok=True)
         return
     import winreg
 
@@ -379,19 +384,17 @@ def autostart(on: bool) -> None:
 
 
 def start_watching() -> None:
-    if sys.platform != "win32":
-        return
     # The packaged program unpacks itself to a folder that goes away with it. This process has to outlive it.
     # If one is running already, the new one waits a moment for it to go, in case it is outdated, and gives up then.
-    subprocess.Popen(_command(), env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}, close_fds=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     creationflags=0x08000000 | 0x200)  # no window, and not tied to this console
+    apart = {"creationflags": 0x08000000 | 0x200} if sys.platform == "win32" else {"start_new_session": True}
+    subprocess.Popen(_command(), env={**clean_env(), "PYINSTALLER_RESET_ENVIRONMENT": "1"}, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **apart)
 
 
 def watch(pause: float = 3.0, rounds: int | None = None) -> None:
     """Keep the active curves in the video card until all are switched off."""
     for _ in range(5):
-        if mine := _mutex(WATCHING, True):  # noqa: F841
+        if mine := locks.hold(WATCHING):  # noqa: F841
             break
         time.sleep(pause)
     else:
@@ -399,7 +402,7 @@ def watch(pause: float = 3.0, rounds: int | None = None) -> None:
     while rounds is None or rounds > 0:
         if _outdated() or not any(d["on"] for d in _docs().values()):
             return
-        if not _mutex(PATTERNS, False):  # measuring needs a flat video card
+        if not locks.held(PATTERNS):  # measuring needs a flat video card
             apply_now()
         rounds = None if rounds is None else rounds - 1
         time.sleep(pause)

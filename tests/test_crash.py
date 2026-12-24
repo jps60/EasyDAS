@@ -56,7 +56,7 @@ def test_damaged_note(tmp_path):
 
 
 def test_number_of_a_dead_process_in_use_by_another_program(tmp_path):
-    p = subprocess.Popen(["cmd", "/c", "pause"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+    p = subprocess.Popen(["cmd", "/c", "pause"] if sys.platform == "win32" else ["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
     try:
         assert not easydas.alive(p.pid)
         (tmp_path / "b.json").write_text("{}")

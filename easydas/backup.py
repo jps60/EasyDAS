@@ -75,7 +75,8 @@ def save_registers(mon: Monitor, md: ModelData, path: Path, note: str = "",
         saved.append({"reg": f"{h:04X}", "row": row, "data": data.hex(),
                       "values": {f"{m:04X} {mon.name(m).strip()}": mon.decode_cell(m, data) for m, _ in members}})
     _write(path, {"format": "windas-registers-2", "model": md.mdl_name, "chassis": md.chassis.name,
-                  "note": note, "saved": time.strftime("%Y-%m-%d %H:%M:%S"), "curve": curve.active(), "cells": saved})
+                  "note": note, "saved": time.strftime("%Y-%m-%d %H:%M:%S"), "curve": curve.active(), "mode": curve.video_mode(),
+                  "cells": saved})
     return failed
 
 

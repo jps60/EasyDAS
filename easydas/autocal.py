@@ -125,19 +125,29 @@ def adjust(target: Target, limits: list[tuple[int, int]], start: list[int],
         return max(limits[i][0], min(limits[i][1], v))
 
     def measure_slopes(e):
-        base, slopes = list(cur), []
-        for i in range(n):
+        """What each register does here. Colorimeter noise can look like an effect of the wrong direction, so take steps that
+        are large enough to stand out from it. A gun that is still cut off shows nothing: it is left turned up."""
+        base, slopes, i = list(cur), [], 0
+        lifted = False
+        while i < n:
             step = max(1, round(span[i] * 0.03))
+            clear, widest = (0.25, 0.12) if i == power else (1.0, 0.25)
             while True:
                 to = clamp(i, base[i] - step if i == power else base[i] + step)
                 if (to - base[i]) * 2 < step:  # no room upwards
                     to = clamp(i, base[i] - step)
                 goto([to if k == i else base[k] for k in range(n)])
                 d = [a - b for a, b in zip(target.errors(look()), e)]
-                if _cost(d) >= 0.25 or step >= span[i] * 0.12:
+                if _cost(d) >= clear or step >= span[i] * widest:
                     break
-                step *= 2  # the effect drowned in measurement noise
+                step *= 2
+            if i != power and to > base[i] and _cost(d) < clear / 4 and not lifted:
+                base[i], lifted = to, True
+                e[:] = target.errors(look())
+                slopes, i = [], 0
+                continue
             slopes.append([v / (to - base[i]) if to != base[i] else 0.0 for v in d])
+            i += 1
         goto(base)
         if not any(_cost(s) for s in slopes):
             raise CannotAdjust("The registers have no visible effect on the reading")
@@ -167,6 +177,16 @@ def adjust(target: Target, limits: list[tuple[int, int]], start: list[int],
 
     try:
         r = look()
+        # Next to black a gun that is cut off shows no effect at all, and the others drown in the colorimeter's steps. The
+        # search would follow that noise. So first bring all up together, until there is something to see.
+        enough = 0.35 * (target.Y[0] if target.Y else 2.0)
+        while power is None and r.Y < enough:
+            new = [clamp(i, cur[i] + max(1, round(span[i] * 0.04))) for i in range(n)]
+            if new == cur:
+                break
+            log(f"      {cur} -> {r} (too dark to go by: all up)")
+            goto(new)
+            r = look()
         e = target.errors(r)
         slopes, damping, fresh = None, 0.01, False
         while True:
@@ -281,6 +301,8 @@ class AutoOperator:
         # the colorimeter is probably not on the screen then.
         self.place: Callable[[], None] | None = None
         self._placed = False
+        self.alone = False  # nobody is there to set the black level by eye
+        self.start_g2: int | None = None  # a black level that somebody found earlier, to start from
         self._matched = False  # the cable and the picture belong to the same monitor
         self.tone = "sRGB"  # what the curve aims for; empty: no curve
         self._floor: float | None = None
@@ -418,6 +440,16 @@ class AutoOperator:
                 # Sony shows all sixteen gray bars here. The bright ones dazzle just when nearly black ones have
                 # to be told apart, so show only dark squares. This is a rough setting: _black_level refines it.
                 self._g2, self._rounds = (s.step.index + 1, s.adjust[0]), 0
+                if self.alone:
+                    self._placed = True  # that was checked before anything was changed
+                    if self.start_g2 is None:
+                        self._rough_g2(runner, s.adjust[0])
+                    else:
+                        lo, hi = runner.mon.limits(s.adjust[0])
+                        runner.write_adjust(s.adjust[0], max(lo, min(hi, self.start_g2)))
+                        self.log(f"      G2 {self.start_g2}, as given")
+                    runner.show(replace(runner.pattern, number=10, exact=None))
+                    return forward
                 runner.show(replace(runner.pattern, number=100))
                 try:
                     return self.human.screen(runner, s)
@@ -446,7 +478,14 @@ class AutoOperator:
 
         def run(goal: Target, start: list[int]) -> Reading:
             self.goal = goal
-            return adjust(goal, limits, start, write, self.measure, self.log, power=by if goal.Y else None)
+            power = by if goal.Y else None
+            try:
+                return adjust(goal, limits, start, write, self.measure, self.log, power=power)
+            except CannotAdjust as e:
+                if power is not None:
+                    raise
+                self.log(f"      {e}. Once more from the start")
+                return adjust(goal, limits, start, write, self.measure, self.log)
         try:
             try:
                 r = run(target, before)
@@ -556,6 +595,28 @@ class AutoOperator:
         self.lowered.clear()
         self._presets.clear()
         runner.jump = after
+
+    def _rough_g2(self, runner, reg: int) -> None:
+        """What a person does by eye with the dark squares. Sony's reset leaves G2 so low that all is black."""
+        lo, hi = runner.mon.limits(reg)
+        value, step, was = runner.mon.read(reg), 8, None
+        first = value
+        for _ in range(40):
+            gray, white = self._look(runner, exact=(DARK,) * 3).Y, self._look(runner, 3).Y
+            dark = gray < white * DARK_SHARE or white < 5
+            self.log(f"      G2 {value}: dark gray {gray:.3f}, white {white:.1f} cd/m2 -> {'up' if dark else 'down'}")
+            if was is not None and dark != was:
+                step //= 2
+                if step < 2:
+                    return
+            was = dark
+            new = max(lo, min(hi, value + (step if dark else -step)))
+            if new == value or abs(new - first) > 110:
+                break
+            value = new
+            runner.write_adjust(reg, value)
+            self.sleep(1.5)
+        raise EasyDasError("The black level could not be found: the picture stays too dark or too bright, whatever G2 is set to")
 
     def _aim_g2(self, runner, reg: int, want: float, start: int, gray: float, reach: int) -> int:
         """Move G2 until dark gray gives this much light, or as close as whole steps come. Black must stay black."""

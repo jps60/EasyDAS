@@ -1,12 +1,17 @@
 """Holding off whatever changes the colors, without touching this PC's settings."""
 import json
 
+import sys
+
 import pytest
 
 from easydas import colors, session
 from easydas.procedure import Cancelled
 
 ON = bytes.fromhex("43420100 0a020100 2a06 90ddb1d906 2a2b0e 12 43420100 1000 c614a6959 6cea1e8e4ee01 00000000".replace(" ", ""))
+
+
+windows = pytest.mark.skipif(sys.platform != "win32", reason="Windows' own settings")
 
 
 def test_night_light_data():
@@ -30,6 +35,7 @@ def pc(tmp_path, monkeypatch):
     return pc
 
 
+@windows
 def test_neutral(pc):
     with colors.neutral("X", lambda s: None) as hold:
         assert hold() == [] and pc.amd[4] == (100, 100)
@@ -46,6 +52,7 @@ def test_put_back_after_a_crash(pc):
     assert pc.amd[4] == (130, 100) and not colors.NOTE.exists()
 
 
+@windows
 def test_programs_have_to_be_closed_by_hand(pc):
     pc.apps = ["f.lux"]
     asked = []

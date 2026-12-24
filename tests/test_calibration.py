@@ -157,19 +157,31 @@ FAKE_SPOTREAD = textwrap.dedent('''
         out("\\nPlace instrument on spot to be measured,\\nand hit Q to exit, any other key to take a reading: ")
         if key() in ("q", ""): break
         n += 1
-        if n == 1: out("\\nSpot read failed due to misread\\n")
+        if n == 1:
+            out("\\n\\nSpot read failed due to misread (No Error)\\nHit Esc or Q to give up, any other key to retry:"); key(); out("\\n")
+        elif SILENT and not open(SILENT, "a").tell():
+            open(SILENT, "a").write("x"); key(); key()
         else: out("\\n Result is XYZ: 95.000000 100.000000 -0.010000, Yxy: 100 0.3 0.3\\n")
 ''')
 
 
 def test_argyll(tmp_path):
     exe = tmp_path / "spotread.py"
-    exe.write_text(FAKE_SPOTREAD)
+    exe.write_text("SILENT = None" + chr(10) + FAKE_SPOTREAD)
     prompts = []
     with Argyll(prompts.append, path=str(exe), timeout="20") as c:
         assert c.measure() == Reading(95, 100, 0)
         assert c.measure().Y == 100
     assert len(prompts) == 1 and "dark surface" in prompts[0]
+
+
+def test_a_colorimeter_that_falls_silent_is_connected_again(tmp_path):
+    exe = tmp_path / "spotread.py"
+    exe.write_text(f"SILENT = {str(tmp_path / 'once')!r}" + chr(10) + FAKE_SPOTREAD)
+    prompts = []
+    with Argyll(prompts.append, path=str(exe), timeout="3") as c:
+        assert c.measure().Y == 100
+    assert len(prompts) == 2  # it wants to be calibrated again
 
 
 def test_argyll_ports():
@@ -199,3 +211,36 @@ def test_manual():
     assert (round(r.x, 4), round(r.y, 4), r.Y) == (0.283, 0.298, 112)
     with pytest.raises(EasyDasError):
         colorimeters.manual.Manual(lambda t: "nonsense").measure()
+
+
+def test_argyll_is_kept_off_the_serial_ports(monkeypatch):
+    """Among them are the monitor's service cable and things that are none of our business."""
+    from types import SimpleNamespace as Port
+
+    from serial.tools import list_ports
+
+    from easydas.colorimeters.argyll import quiet_env
+    monkeypatch.setattr(list_ports, "comports", lambda: [Port(device="COM4"), Port(device="COM12")])
+    assert {"COM4", "COM12", r"\\.\COM12"} <= set(quiet_env()["ARGYLL_EXCLUDE_SERIAL_SCAN"].split(";"))
+    got = quiet_env("COM12")["ARGYLL_EXCLUDE_SERIAL_SCAN"].split(";")
+    assert "COM12" not in got and "COM4" in got
+
+
+@pytest.mark.parametrize("cutoffs", [(140, 125, 100), (150, 120, 118), (125, 140, 104), (160, 150, 112), (118, 116, 60)])
+@pytest.mark.parametrize("seed", range(12))
+def test_a_start_in_the_dark(cutoffs, seed):
+    """On a real tube the red gun was still cut off here. The search took noise for its effect and ran it down to zero."""
+    import random
+    rng, regs = random.Random(seed), [110, 110, 110]
+    guns = (((0.625, 0.340), 0.0030), ((0.280, 0.605), 0.0075), ((0.155, 0.070), 0.0016))
+
+    def measure():
+        total = [0.0, 0.0, 0.0]
+        for v, cut, ((x, y), k) in zip(regs, cutoffs, guns):
+            g = Reading.from_xyY(x, y, k * max(0, v - cut) ** 2)
+            for i, c in enumerate((g.X, g.Y, g.Z)):
+                total[i] += c
+        return Reading(*(max(0, round(v * rng.gauss(1, 0.01) + rng.gauss(0, 0.012), 2)) for v in total))
+    target = Target((0.283, 0.01), (0.298, 0.01), (6.5, 1))
+    r = adjust(target, [(0, 255)] * 3, list(regs), regs.__setitem__, measure)
+    assert target.met(r) and min(regs) > 60

@@ -1,0 +1,23 @@
+EasyDAS for Linux (beta)
+Calibrates Sony-chassis CRT monitors with a colorimeter.
+
+BEFORE YOU START
+  * This Linux version has never been used with a real CRT yet. It is made
+    from the Windows version, which has. Use it at your own risk, and keep
+    the backups that it makes.
+  * A CRT holds lethal voltage inside, also when it is unplugged.
+
+START
+  1. Use an X11 (Xorg) session. Wayland does not allow what this needs.
+     Many desktops let you choose on the login screen.
+  2. Let your user use the colorimeter and the serial port, once:
+       sudo cp 55-Argyll.rules /etc/udev/rules.d/
+       sudo usermod -aG dialout $USER        (on Arch: uucp)
+     Then restart.
+  3. Run ./EasyDAS
+
+You also need your own copy of Sony's WinDAS 11.690.126, a colorimeter and
+a USB to TTL serial adapter.
+
+Instructions:         https://github.com/jps60/EasyDAS
+Tell how it went:     https://github.com/jps60/EasyDAS/issues

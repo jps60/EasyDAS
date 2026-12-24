@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "easydas"
-version = "0.1.0b1"
+version = "0.1.0b2"
 description = "Colorimeter-driven service calibration for Sony-chassis CRT monitors"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -12,7 +12,7 @@ license = { file = "LICENSE" }
 dependencies = ["pyserial>=3.5"]
 
 [project.optional-dependencies]
-dev = ["pytest", "pyinstaller"]
+dev = ["pytest", "pyinstaller", "pillow"]
 
 [project.scripts]
 easydas = "easydas.cli:main"

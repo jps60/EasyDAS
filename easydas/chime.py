@@ -3,9 +3,16 @@ from __future__ import annotations
 
 import io
 import math
+import os
+import shutil
 import struct
+import subprocess
+import sys
+import tempfile
 import threading
 import wave
+
+from . import clean_env
 
 NOTES = {"your turn": (523.25, 659.25), "finished": (523.25, 659.25, 783.99)}
 RATE = 22050
@@ -31,8 +38,26 @@ def sound(name: str) -> bytes:
     return out.getvalue()
 
 
+def _play_file(data: bytes) -> None:
+    player = next((p for p in ("afplay", "pw-play", "paplay", "aplay") if shutil.which(p)), None)
+    if not player:
+        return
+    fd, path = tempfile.mkstemp(".wav")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        subprocess.run([player, path], timeout=10, env=clean_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        os.unlink(path)
+
+
 def play(name: str) -> None:
     def run():
+        if sys.platform != "win32":
+            return _play_file(sound(name))
         try:
             import winsound
 

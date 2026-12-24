@@ -8,6 +8,7 @@ import gc
 import json
 import queue
 import re
+import sys
 import threading
 import time
 import tkinter as tk
@@ -15,7 +16,7 @@ import webbrowser
 from pathlib import Path
 from tkinter import filedialog, ttk
 
-from . import EasyDasError, ai, backup, chime, colorimeters, colors, crash, curve, displays, links, phosphor, session, titlebar
+from . import EasyDasError, ai, backup, chime, clean_env, colorimeters, colors, crash, curve, displays, fonts, links, locks, phosphor, session, titlebar
 from .autocal import AutoOperator
 from .ecs import Monitor, SerialTransport, connect
 from .importer import data_root, import_from, status
@@ -210,7 +211,10 @@ class App:
         self.root.geometry(f"{w}x{h}+{x + (sw - w) // 2}+{y + max(0, (sh - h) // 2 - self.px(20))}")
         if self.root.state() != "withdrawn":  # tests keep it hidden
             self.root.update_idletasks()
-            self.root.state("zoomed")
+            if sys.platform.startswith("linux"):
+                self.root.attributes("-zoomed", True)
+            else:
+                self.root.state("zoomed")
         self.root.minsize(min(w, self.px(860)), min(h, self.px(640)))
 
     def _build(self):
@@ -242,7 +246,7 @@ class App:
         frame = tk.Frame(low, bg=BG)
         frame.pack(fill="both", expand=True, padx=px(28), pady=(0, px(14)))
         self.logbox = tk.Text(frame, state="disabled", wrap="word", height=1, bg=CARD, fg=MUTED, relief="flat",
-                              font=("Consolas", 9), padx=px(10), pady=px(8), highlightthickness=0)
+                              font=(fonts.MONO, 9), padx=px(10), pady=px(8), highlightthickness=0)
         bar = ttk.Scrollbar(frame, command=self.logbox.yview)
         self.logbox.configure(yscrollcommand=bar.set)
         bar.pack(side="right", fill="y")
@@ -1006,7 +1010,7 @@ class App:
         c = self.card("Procedures")
         self.listbox = lb = tk.Listbox(c, selectmode="extended", height=min(15, len(self.procs()) or 1), bg=BG, fg=TEXT,
                                        selectbackground=ACCENT, relief="flat", highlightthickness=1, activestyle="none",
-                                       highlightbackground=LINE, font=("Consolas", 10), exportselection=False)
+                                       highlightbackground=LINE, font=(fonts.MONO, 10), exportselection=False)
         for name, title, bad in self.procs():
             lb.insert("end", f" {name:<14} {title}" + ("   (cannot run yet)" if bad else ""))
         lb.pack(fill="x", pady=(0, self.px(8)))
@@ -1386,6 +1390,7 @@ class App:
 
         try:
             stage = self.stage = Stage(PatternWindow(crt.device, crt.rect))
+            self.to_ui.put(("focus",))
             with colors.neutral(crt.device, self.log) as hold, colorimeters.create(driver, prompt) as col:
                 guard = session.color_guard(hold, self)
                 guard()
@@ -1410,7 +1415,7 @@ class App:
                     if s.name:
                         self.to_ui.put(("step", s.name))
                 res = session.calibrate(md, Monitor(t, md.bus), procs, op, stage, self, self.log, on_step=on_step,
-                                        on_phase=self._phase)
+                                        on_phase=self._phase, mode_back=lambda: displays.restore_mode(crt.device))
             for note in res.notes:
                 self.log(f"Good to know: {note}")
             self.log("Finished. Automatic adjustments:")
@@ -1485,6 +1490,11 @@ class App:
                 elif kind == "set":
                     setattr(self, *rest)
                     redraw |= rest[0] == "findings" and not self.busy
+                elif kind == "focus":
+                    if sys.platform == "darwin":  # opening the pattern window took the keyboard away
+                        from . import mac
+
+                        mac.come_forward()
                 elif kind == "note":
                     self.banner = ("good", rest[0])
                 elif kind == "imported":
@@ -1826,28 +1836,48 @@ class App:
 def show_file(path) -> None:
     """Open the folder with this file selected, so that it can be sent to somebody."""
     import subprocess
-    import sys
 
     if sys.platform == "win32":
         subprocess.Popen(f'explorer /select,"{path}"')
+    else:
+        subprocess.Popen(["open", "-R", str(path)] if sys.platform == "darwin" else ["xdg-open", str(Path(path).parent)], env=clean_env())
 
 
 def first_copy() -> bool:
     """Two windows would fight over the cable and the color settings: bring the first one forward instead."""
-    import ctypes
-    import sys
+    first_copy.lock = locks.hold("EasyDAS-calibration-window")
+    if first_copy.lock:
+        return True
+    if sys.platform == "win32":
+        import ctypes
 
-    if sys.platform != "win32":
-        return True
-    k, u = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("user32")
-    first_copy.mutex = k.CreateMutexW(None, False, "EasyDAS-calibration-window")  # Windows lets go of it at the end
-    if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
-        return True
-    u.FindWindowW.restype = ctypes.c_void_p
-    if h := u.FindWindowW("TkTopLevel", "EasyDAS"):
-        u.ShowWindow(ctypes.c_void_p(h), 9)
-        u.SetForegroundWindow(ctypes.c_void_p(h))
+        u = ctypes.WinDLL("user32")
+        u.FindWindowW.restype = ctypes.c_void_p
+        if h := u.FindWindowW("TkTopLevel", "EasyDAS"):
+            u.ShowWindow(ctypes.c_void_p(h), 9)
+            u.SetForegroundWindow(ctypes.c_void_p(h))
+    else:
+        tell("EasyDAS is open already.")
     return False
+
+
+def tell(text: str) -> None:
+    """A message without our own window."""
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, "EasyDAS", 0x10)
+        return
+    print(text, file=sys.stderr)
+    try:
+        from tkinter import messagebox
+
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror("EasyDAS", text)
+        root.destroy()
+    except tk.TclError:
+        pass
 
 
 def main(args=None):
@@ -1859,10 +1889,8 @@ def main(args=None):
         root = tk.Tk()
         App(root, args)
     except Exception as e:  # the hidden console would swallow this, and nothing at all would seem to happen
-        import ctypes
-
         path = crash.report(e, "starting")
         crash.end()
-        ctypes.windll.user32.MessageBoxW(None, f"EasyDAS could not start: {e!r}\n\nThe report is in {path}", "EasyDAS", 0x10)
+        tell(f"EasyDAS could not start: {e!r}\n\nThe report is in {path}")
         raise SystemExit(1) from e
     root.mainloop()

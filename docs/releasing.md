@@ -9,5 +9,7 @@
      `spotread.exe` can get the source too. argyllcms.com only keeps the newest; MacPorts has it:
      https://distfiles.macports.org/argyll/Argyll_V2.1.2_src.zip
    - `easydas/argyll/License.txt`.
+   - the Linux and macOS downloads that GitHub's Build workflow made from the same commit, and `Argyll_V3.5.0_src.zip` for them
+     (https://www.argyllcms.com/Argyll_V3.5.0_src.zip). The README links to all of them by name.
 4. Put the SHA-256 of the zip in the text. It is not signed, so Windows SmartScreen warns about it.
 5. Do not link to, or attach, a copy of WinDAS.

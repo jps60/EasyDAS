@@ -4,9 +4,16 @@
 
 Service calibration for Sony-chassis CRT monitors, driven by a colorimeter.
 
-## [⬇ Download EasyDAS.zip](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS.zip)
+## ⬇ Download
 
-Unpack it and start `EasyDAS.exe`. Tested on Windows 10; Windows 11 should work too.
+| | | |
+|---|---|---|
+| **[Windows](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS.zip)** | Windows 10 or 11 | used on a real CRT, on Windows 10 |
+| macOS, Apple silicon | on its way: GitHub has to build it first | |
+| **[macOS, Intel](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS-macOS-Intel.zip)** | | new, never used with a real CRT yet |
+| **[Linux](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS-linux.tar.gz)** | 64-bit Intel or AMD, X11 session | new, never used with a real CRT yet |
+
+Unpack it, and read READ ME FIRST. For the last three, see also [Linux and macOS](docs/linux-and-mac.md).
 
 It runs the adjustment procedures that shipped with Sony's original WinDAS (2002). Where a step says
 "adjust these registers until x, y and Y read this", it does that itself: it shows the pattern, measures,
@@ -24,7 +31,7 @@ Protocol and file formats come from [WinDAS-Decomp](https://github.com/Shank-Mod
 
 ## What you need
 
-- Windows, and `easydas.exe`. ArgyllCMS's `spotread` is inside. Nothing else has to be installed.
+- Windows, macOS or Linux. The Windows version is the one that was tested. ArgyllCMS's `spotread` is inside.
 - Your own copy of Sony's WinDAS, as a folder or a .zip (release 11.690.126, see [which WinDAS works](docs/windas-versions.md)).
   The chassis data and procedures come from it. It is not included, because it belongs to Sony. It is never run.
 - A USB to TTL serial adapter wired to the monitor's 4-pin service connector: TXD to RXD, RXD to TXD, GND to GND.
@@ -109,6 +116,9 @@ If a target is unclear or cannot be reached otherwise, the registers go back to 
 
 ## Safety
 
+- Only the serial port that you choose is used. ArgyllCMS would by itself send something to every USB serial device, looking for
+  instruments. That is turned off. If your colorimeter is on a serial port, as the Klein K-10 is, use the command line with
+  `--option serial=COM7`.
 - Each imported WinDAS file must match the SHA-256 in `easydas/manifest.txt`, and is checked again at every start.
   Damaged or edited files are refused. `--data FOLDER` skips this check, for development.
 - The monitor is read-only until a full register backup is on disk.
@@ -120,7 +130,7 @@ If a target is unclear or cannot be reached otherwise, the registers go back to 
 - Procedures save to the monitor's memory themselves. If one stops part way you are offered the old settings back.
   They are then saved for good and compared with the backup. If the program or the PC dies in the middle, it offers
   that at the next start.
-- While measuring or showing test screens, changed AMD color settings are held at neutral and put back afterwards. It
+- On Windows, while measuring or showing test screens, changed AMD color settings are held at neutral and put back afterwards. It
   does not start while Windows Night light, a color filter, HDR or a program such as f.lux is active. The settings of
   Nvidia and Intel drivers cannot be read: you are asked to check them.
 
@@ -157,7 +167,8 @@ If this saved your CRT: [buy me a coffee](https://buymeacoffee.com/swiftfingers)
 ## Third-party parts
 
 - Sony's files are not part of this project. `easydas/manifest.txt` only lists their names and fingerprints.
-- `easydas/argyll/spotread.exe` is from ArgyllCMS 2.1.2, by Graeme Gill, under the AGPL 3 beside it. It runs as a
+- `spotread` is from ArgyllCMS, by Graeme Gill, under the AGPL 3 beside it: version 2.1.2 on Windows
+  (`easydas/argyll/spotread.exe`), 3.5.0 on Linux and macOS (downloaded when those are built). It runs as a
   separate program. Whoever passes the exe on must also offer its source: see [docs/releasing.md](docs/releasing.md).
 
 ## Tests
