@@ -5,7 +5,7 @@ prints JSON, for scripts and for assistants without MCP. Nothing here opens a ne
 
 What an assistant can do is decided here, not by what it is told:
   * Looking is always possible. Changing needs the person's switch in the program, which turns itself off again.
-  * Only picture settings that Sony's own procedures adjust can be written, within Sony's limits. The current
+  * Only picture settings that a white balance adjusts can be written, within their limits. The current
     limiter cannot be written at all.
   * Before the first change everything is backed up. Changes that were not saved are undone at the end, also
     if the assistant just goes away.
@@ -23,10 +23,9 @@ from pathlib import Path
 
 from . import EasyDasError, __version__, backup, colorimeters, colors, curve, displays, session
 from .autocal import AutoOperator
-from .ecs import Monitor, SerialTransport, connect
-from .importer import data_root, status
+from .ecs import SerialTransport, connect
 from .patterns import Pattern, PatternWindow
-from .procedure import Cancelled, Procedure
+from .procedure import Cancelled
 
 HOME = Path.home() / "EasyDAS"
 LEVELS = {"try": 1, "save": 2}
@@ -85,6 +84,12 @@ class Nobody:
 
 def run_alone(md, port, crt, procs, driver="argyll", log=print, stop=lambda: False, tone="sRGB", options=None, on_step=None, g2=None):
     """A whole calibration with the colorimeter already on the screen. Anything unclear stops it and puts all back."""
+    if md.needs_person:
+        raise EasyDasError(f"The procedure for a {md.mdl_name} has steps that only a person can judge. Run it in the window")
+    if any(s.name == "Darkest green" for p in procs for s in p.steps):
+        raise EasyDasError(f"On a {md.mdl_name}, the green gun is set by eye. Run the white balance in the window")
+    if other := session.says_otherwise(md, crt):
+        raise EasyDasError(f"{other}. The person has to choose the right one on the Connect page")
     ui = Nobody(log)
     if bad := [f for f in colors.check(crt.device) if f.state == "block"]:
         raise EasyDasError("Something on this PC changes the colors. " + " ".join(f"{f.name}: {f.detail}." for f in bad))
@@ -120,7 +125,7 @@ def run_alone(md, port, crt, procs, driver="argyll", log=print, stop=lambda: Fal
                 guard()
                 if on_step and s.name:
                     on_step(s.name)
-            res = session.calibrate(md, Monitor(t, md.bus), procs, op, window, ui, log, on_step=step,
+            res = session.calibrate(md, md.open(t), procs, op, window, ui, log, on_step=step,
                                     mode_back=lambda: displays.restore_mode(crt.device))
     finally:
         if window:
@@ -232,14 +237,14 @@ class Assistant:
 
     def _crt(self):
         found = displays.list_displays()
-        crt = displays.find_crt(found, self.saved_settings.get("monitor", ""), session.model_names(data_root()))
+        crt = displays.find_crt(found, self.saved_settings.get("monitor", ""), session.model_names())
         if not crt:
             raise EasyDasError("No CRT is chosen. The person can choose it on the Connect page of EasyDAS")
         curve.use(crt)
         return crt
 
     def _md(self, crt=None):
-        return session.choose_model(data_root(), self.saved_settings.get("model") or None, crt or self._crt())
+        return session.choose_model(None, self.saved_settings.get("model") or None, crt or self._crt())
 
     def _port(self) -> str:
         if not (port := self.saved_settings.get("port")):
@@ -251,24 +256,25 @@ class Assistant:
         md = self._md()
         t = SerialTransport(self._port())
         try:
-            mon = Monitor(t, md.bus)
+            mon = md.open(t)
             connect(mon, md.chassis)
             return do(md, mon)
         finally:
             t.close()
 
     def _writable(self, md) -> dict[str, int]:
-        """What may be written: the settings that a person adjusts in Sony's procedures. Never the protections."""
+        """What may be written: the settings that a person adjusts in a procedure. Never the protections."""
         out: dict[str, int] = {}
         for name in md.model.procedures + md.model.touch_up:
             try:
-                steps = Procedure.load(md.procedure_path(name)).steps
+                p = md.load_procedure(name)
             except EasyDasError:
                 continue
-            for s in steps:
-                for h in s.adjust_regs if s.op in (1, 2, 25, 27, 29) else ():
-                    if h in md.bus.registers and not PROTECTED.search(n := md.bus.registers[h].name.strip()):
-                        out[n] = h
+            handles = [md.role(r) for r in p.adjusted()] if hasattr(p, "adjusted") else [
+                h for s in p.steps if s.op in (1, 2, 25, 27, 29) for h in s.adjust_regs]
+            for h in sorted(handles):
+                if h in md.bus.registers and not PROTECTED.search(n := md.bus.registers[h].name.strip()):
+                    out[n] = h
         return out
 
     def _meter(self):
@@ -307,8 +313,7 @@ class Assistant:
                   "active curve, whether changes are allowed. Start here.")
     def status(self):
         out = {"version": __version__, "changes_allowed": allowed() or "no, only looking", "unsaved_changes": self.before is not None,
-               "calibration_running": self.running(), "windas_files": str(status() or "not imported"),
-               "service_port": self.saved_settings.get("port") or "not chosen",
+               "calibration_running": self.running(), "service_port": self.saved_settings.get("port") or "not chosen",
                "monitors": [d.label for d in displays.list_displays()]}
         try:
             crt = self._crt()
@@ -327,7 +332,7 @@ class Assistant:
             out["warning"] = f"A calibration was cut off. The person should restore {left} in EasyDAS"
         return out
 
-    @tool("look", "Read settings of the monitor by name, for example G2, R_DRIVE, CONTRAST. Without names: all that can be written, with "
+    @tool("look", "Read settings of the monitor by name, for example screen (the black level), gain.r, contrast. Without names: all that can be written, with "
                   "limits.", _schema(names={"type": "array", "items": _STR}))
     def read_settings(self, names=None):
         def do(md, mon):
@@ -394,15 +399,15 @@ class Assistant:
         return {"stopping": self.running()}
 
     # ------------------------------------------------------------ changing
-    @tool("try", "Change settings of the monitor, for example {\"G2\": 128}. Takes effect at once, and is undone at the end of this "
-                 "session unless save is used. A full backup is made before the first change. Small steps: G2 is steep.",
+    @tool("try", "Change settings of the monitor, for example {\"screen\": 128}. Takes effect at once, and is undone at the end of this "
+                 "session unless save is used. A full backup is made before the first change. Small steps: screen, the black level, is steep.",
           _schema(["settings"], settings={"type": "object"}))
     def write_settings(self, settings):
         def do(md, mon):
             can = self._writable(md)
             for n, v in settings.items():  # all of them before the first is written
                 if n not in can:
-                    raise EasyDasError(f"{n} cannot be written. Only picture settings from Sony's own procedures can")
+                    raise EasyDasError(f"{n} cannot be written. Only the picture settings that a white balance adjusts can")
                 lo, hi = mon.limits(can[n])
                 if type(v) is not int or not lo <= v <= hi:
                     raise EasyDasError(f"{n} must be a whole number from {lo} to {hi}")
@@ -469,8 +474,8 @@ class Assistant:
         md = self._md(crt)
         name = session.white_balance(md)
         if not name:
-            raise EasyDasError(f"There is no white balance procedure for {md.model.name}")
-        proc, port = Procedure.load(md.procedure_path(name)), self._port()
+            raise EasyDasError(f"There is no white balance procedure for {md.mdl_name}")
+        proc, port = md.load_procedure(name), self._port()
         self.let_go()
         self.stopping.clear()
         self.job_log.clear()

@@ -18,10 +18,11 @@ from tkinter import filedialog, ttk
 
 from . import EasyDasError, ai, backup, chime, clean_env, colorimeters, colors, crash, curve, displays, fonts, links, locks, phosphor, session, titlebar
 from .autocal import AutoOperator
-from .ecs import Monitor, SerialTransport, connect
-from .importer import data_root, import_from, status
+from .ecs import SerialTransport, connect, exit_service
+from .guide_page import GuidePage
+from .importer import import_from, status
 from .patterns import Pattern, PatternWindow, Stage, examples
-from .procedure import Cancelled, Procedure
+from .procedure import Cancelled
 from .widgets import (ACCENT, BAD, BG, CARD, GOOD, LINE, LIT, MUTED, SIDE, TEXT, WARN, Button, card, check_row, font, label,
                       setup)
 
@@ -29,9 +30,9 @@ SETTINGS = Path.home() / "EasyDAS" / "settings.json"
 WARM_SECONDS = 2 * 3600
 NO_PORT = "Choose the port that the service cable is on"
 
-PAGES = [("files", "WinDAS files"), ("connect", "Connect"), ("warm", "Warm up"), ("look", "Check the picture"),
+PAGES = [("connect", "Connect"), ("warm", "Warm up"), ("look", "Check the picture"),
          ("calibrate", "White balance"), ("finish", "Finish")]
-EXTRA = [("screens", "Test screens"), ("advanced", "Advanced")]
+EXTRA = [("guide", "Adjust by hand"), ("screens", "Test screens"), ("advanced", "Advanced")]
 
 THIS_ONE = Pattern(105)
 SCREENS = [
@@ -52,6 +53,20 @@ SCREENS = [
 ]
 
 STAGES = ["Black level", "9300K", "6500K", "5000K", "sRGB", "Check", "Curve"]
+
+
+def stages_of(p, md) -> list[str]:
+    """The big steps of a white balance, for the row at the top of its page."""
+    if not hasattr(p, "adjusted"):  # a procedure from Sony's files
+        return STAGES
+    found = [stage_of(s.name) for s in p.steps]
+    return list(dict.fromkeys(["Black level", *found])) + ([] if md.needs_person else ["Check", "Curve"])
+
+
+def stage_of(name: str) -> str:
+    """Which of them this belongs to. The names of our own stages end with the white: "Dark gray, 9300K"."""
+    return "sRGB" if name.startswith("sRGB") else name.rpartition(", ")[2] if ", " in name else "Black level"
+
 
 GUIDE = {  # plain words for the steps that need a person
     "screen size": ("Check the size of the picture",
@@ -123,7 +138,7 @@ class Screens(threading.Thread):
         self.join(8)
 
 
-class App:
+class App(GuidePage):
     def __init__(self, root: tk.Tk, args=None):
         self.root = root
         root.title("EasyDAS")
@@ -182,7 +197,6 @@ class App:
         crash.forget_native()
 
         self._build()
-        self.page = "connect" if self.files_ok() else "files"
         self.rescan()
         if self.cut_off:
             self._log_now(f"Last time the program was cut off while: {self.cut_off['doing'] or 'nothing was running'}. "
@@ -289,12 +303,7 @@ class App:
     def warm_for(self) -> float:
         return max(0.0, time.time() - self.warm_since) if self.warm_since else 0.0
 
-    def files_ok(self) -> bool:
-        return bool(self.data or status())
-
     def state(self, page) -> str:
-        if page == "files":
-            return "good" if self.files_ok() else "todo"
         if page == "connect":
             both = {self.cable[0], self.meter[0]}
             return "good" if self.crt and both == {"good"} else "bad" if "bad" in both else "todo"
@@ -377,7 +386,7 @@ class App:
     def page_credits(self):
         self.head("Credits", "This program stands on other people's work.")
         for name, url, text in (
-                ("WinDAS-Decomp, by Shank Mods", links.DECOMP, "The protocol and the file formats were worked out there."),
+                ("WinDAS-Decomp and SonyDAS-Decomp, by Shank Mods", links.DECOMP, "The protocols and the file formats were worked out there."),
                 ("Besley, by The Besley Project Authors", "https://github.com/indestructible-type/Besley", "The typeface of the name in the corner."),
                 ("ArgyllCMS, by Graeme Gill", links.ARGYLL, "Reads the colorimeters. Included as a separate program, under the "
                  "GNU AGPL 3.")):
@@ -385,7 +394,7 @@ class App:
             label(c, text, 10, MUTED, wrap=1).pack(fill="x", pady=(0, self.px(6)))
             self.button(c, url.split("//")[1].rstrip("/"), lambda u=url: webbrowser.open(u), side="top", anchor="w")
         c = self.card("Sony")
-        label(c, "WinDAS and its data files are Sony's. They are not included. This program is not made or endorsed by Sony.",
+        label(c, "EasyDAS is not made or endorsed by Sony, and contains no files of Sony's. The chassis data and the recipes are its own.",
               10, MUTED, wrap=1).pack(fill="x")
 
     def render(self):
@@ -487,34 +496,21 @@ class App:
         self.button(f, text, lambda: self.go(to), "primary" if ready else "plain", side="right", padx=0)
 
     # ------------------------------------------------------------ pages
-    def page_files(self):
-        self.head("Your copy of WinDAS", "This program uses the chassis data and procedures from Sony's own WinDAS. Those "
-                  "files belong to Sony, so they are not included: you bring your own copy. It is only read, never run.")
-        c = self.card()
+    def files_card(self):
+        """Sony's own files, for the procedures that EasyDAS has nothing of its own for. Nobody needs them for white balance."""
+        c = self.card("Sony's other procedures")
         have = status()
         if self.busy == "files":
             check_row(c, "busy", "Looking for WinDAS and verifying it...", "", self.k)
-        elif self.data:
-            check_row(c, "warn", "Using a folder given on the command line", f"{self.data} (not verified)", self.k)
-        elif have:
-            check_row(c, "good" if have.complete else "warn", str(have),
-                      "Each file matches the release this program was tested with." if have.complete else
-                      "Monitors that need a missing file will not load. A complete copy fixes that.", self.k)
         else:
-            check_row(c, "todo", "Not imported yet", "Choose the WinDAS folder, or a .zip that contains it. Every file is "
-                      "checked against a list of known fingerprints. Damaged or edited files are refused, because their "
-                      "values would end up in your monitor.", self.k)
+            check_row(c, "good" if have else "todo", f"WinDAS: {have}" if have else "Not added",
+                      "They are in the list above, if there are any for this model." if have else
+                      "EasyDAS has everything it needs for white balance. Sony's WinDAS also has procedures for geometry, focus and convergence. "
+                      "If you own a copy, you can add it here: the folder, or a .zip that contains it. It is only read, never run.", self.k)
         f = tk.Frame(c, bg=CARD)
         f.pack(fill="x", pady=(self.px(8), 0))
-        kind = "plain" if have else "primary"
-        self.button(f, "Choose a folder...", lambda: self.pick_files(False), kind)
-        self.button(f, "Choose a .zip...", lambda: self.pick_files(True), kind)
-        c = self.card("Before you begin")
-        self.steps(c, ["A CRT holds dangerous voltage inside, even when unplugged. If you have to open the case, touch "
-                       "nothing but the service connector.",
-                       "Service settings can make a monitor unusable if they go wrong. Keep the backup that this program makes.",
-                       "This is not a Sony product, and it comes without any warranty."])
-        self.next_bar("connect", self.files_ok())
+        self.button(f, "Choose a folder...", lambda: self.pick_files(False))
+        self.button(f, "Choose a .zip...", lambda: self.pick_files(True))
 
     def pick_files(self, zipped):
         path = (filedialog.askopenfilename(title="A .zip that contains WinDAS", filetypes=[("Zip archive", "*.zip")])
@@ -537,13 +533,15 @@ class App:
                   "These checks only read. They change nothing in the monitor.")
         c = self.card()
         if self.crt:
-            text = f"Shown on {self.crt.device.strip(chr(92) + '.')}, model data {self.md.mdl_name if self.md else 'missing (import the WinDAS files first)'}"
+            text = f"Shown on {self.crt.device.strip(chr(92) + '.')}, " + (f"model {self.md.mdl_name}" if self.md else "model not known: choose it below")
             if self.covers:
                 text += ". It is the only screen in use, so test screens will cover this window for a moment"
             wb = session.white_balance(self.md) if self.md else None
             if self.md and wb not in session.TESTED:
                 text += (". White balance has not been tested on this model yet, so keep an eye on it" if wb else
                          ". This model has no white balance procedure")
+            if self.md and (other := session.says_otherwise(self.md, self.crt)):
+                text = f"{other}. Choose \"Detect it\" below, unless you know better"
             right = check_row(c, "bad" if not self.md else "good" if wb in session.TESTED else "warn", self.crt.model, text, self.k)
         else:
             many = sum(displays.likely(d, self.names or ()) for d in self.found) > 1
@@ -700,7 +698,9 @@ class App:
     def page_calibrate(self):
         if self.busy in ("calibrate", "restore"):
             return self.page_running()
-        self.head("White balance", "You set the black level by eye, put the colorimeter on the screen, and the program does "
+        old = bool(self.md and self.md.needs_person)
+        self.head("White balance", "The program does each step that a colorimeter can judge. The black level is set by you." if old else
+                  "You set the black level by eye, put the colorimeter on the screen, and the program does "
                   "the rest: 9300K, 6500K, 5000K and sRGB.")
         warm = self.warm_for()
         c = self.card("Before you start")
@@ -717,14 +717,18 @@ class App:
         self.button(f, "Start white balance", self.do_white_balance, "primary",
                     self.state("connect") == "good" and self.colors_ok(), side="right", padx=0)
         c = self.card("What will happen")
-        self.steps(c, ["A fresh backup is made.",
+        self.steps(c, ["A fresh backup is made, and the program asks the monitor whether it has the settings of the chosen model.",
+                       "When it is your turn, it says so and plays a chime. That is for the black level.",
+                       "Everything with a number to reach is automatic. It can take an hour. Esc brings you back here at any time.",
+                       "If a target cannot be reached, the program stops and asks you what to do."] if old else
+                   ["A fresh backup is made.",
                        "On the CRT: instructions, then ten dark squares. Up and Down, then Enter.",
                        "On the CRT: a circle for the colorimeter. Put it there, then Enter.",
                        "The rest is automatic: the colors, the black level, and a curve for the video card that lifts the shadows. It "
                        "goes back over some steps, and it plays a chime when it is done. Esc brings you back here at any time. The screen will change brightness and color a lot: that is normal.",
                        "If a target cannot be reached, the program stops and asks you what to do."])
         for text, v in (("Leave the picture size alone (recommended)", self.skip_size),
-                        ("Load the curve whenever Windows starts (recommended)", self.at_login)):
+                        *(() if old else [("Load the curve whenever Windows starts (recommended)", self.at_login)])):
             tk.Checkbutton(c, text=text, variable=v, bg=CARD, fg=TEXT, selectcolor=BG, activebackground=CARD,
                            activeforeground=TEXT, font=font(10), anchor="w", highlightthickness=0).pack(
                 fill="x", pady=(self.px(6), 0))
@@ -874,7 +878,7 @@ class App:
         if r.get("stages"):
             f = tk.Frame(c, bg=CARD)
             f.pack(fill="x", pady=(0, self.px(12)))
-            for i, name in enumerate(["Backup", *STAGES]):
+            for i, name in enumerate(["Backup", *r["stages"]]):
                 at = r["stage"]
                 mark, color = ("✓", GOOD) if i < at else ("●", ACCENT) if i == at else ("○", MUTED)
                 tk.Label(f, text=f"{mark} {name}", fg=color, bg=CARD, font=font(10, i == at)).pack(
@@ -983,10 +987,11 @@ class App:
         self.screen_buttons(self.card("See for yourself"), ("Black", "Near black", "Gray steps", "White", "Grid"))
         c = self.card("Last checks")
         self.steps(c, ["Take the colorimeter off the screen.",
-                       "The monitor is now on 6500K with full contrast. Leave its brightness, contrast and color alone: they are part "
-                       "of the calibration.",
-                       "Open the monitor's own menu with its front buttons. If it stays locked, run \"Final setting\" "
-                       "under Advanced.",
+                       *(["Choose the color temperature that you want from the monitor's own menu."] if self.md and self.md.needs_person else
+                         ["The monitor is now on 6500K with full contrast. Leave its brightness, contrast and color alone: they are part "
+                          "of the calibration.",
+                          "Open the monitor's own menu with its front buttons. If it stays locked, turn the "
+                          "monitor off and on."]),
                        "Turn the monitor off and on again. The new colors should still be there."])
         c = self.card("Results")
         g = tk.Frame(c, bg=CARD)
@@ -1005,20 +1010,21 @@ class App:
             self.links(self.card("If this helped"))
 
     def page_advanced(self):
-        self.head("Advanced", "Sony's own procedures, for people who know what they do. Steps that a colorimeter cannot "
-                  "judge are left to you. A backup is made before each run.")
+        self.head("Advanced", "For people who know what they do. Steps that a colorimeter cannot judge are left to you. A backup is "
+                  "made before each run.")
         c = self.card("Procedures")
         self.listbox = lb = tk.Listbox(c, selectmode="extended", height=min(15, len(self.procs()) or 1), bg=BG, fg=TEXT,
                                        selectbackground=ACCENT, relief="flat", highlightthickness=1, activestyle="none",
                                        highlightbackground=LINE, font=(fonts.MONO, 10), exportselection=False)
-        for name, title, bad in self.procs():
+        for name, title, bad, _ in self.procs():
             lb.insert("end", f" {name:<14} {title}" + ("   (cannot run yet)" if bad else ""))
         lb.pack(fill="x", pady=(0, self.px(8)))
         f = tk.Frame(c, bg=CARD)
         f.pack(fill="x")
         self.button(f, "Run selected", self.do_selected)
         label(f, "Ctrl-click for several. They run from top to bottom.", 10, MUTED).pack(side="left")
-        c = self.card("Files")
+        self.files_card()
+        c = self.card("Backups")
         f = tk.Frame(c, bg=CARD)
         f.pack(fill="x")
         self.button(f, "Back up now", self.do_backup)
@@ -1100,8 +1106,8 @@ class App:
             self.found = displays.list_displays()
         except EasyDasError as e:
             self.found, self.banner = [], ("bad", str(e))
-        if not self.names and self.files_ok():
-            self.names = session.model_names(data_root(self.data))
+        if not self.names:
+            self.names = session.model_names(self.data)
         self.crt = displays.find_crt(self.found, self.monitor, self.names or ())
         self.covers = session.covers_everything(self.found)
         curve.use(self.crt)
@@ -1112,24 +1118,26 @@ class App:
         self.port.set(known.get(have) or (next(iter(self.ports)) if len(self.ports) == 1 else
                                           NO_PORT if self.ports else "No serial port found. Plug in the cable, then look again"))
         self.md, self._procs = None, None
-        if self.files_ok() and (self.crt or self.model.get().strip()):
+        if self.crt or self.model.get().strip():
             try:
-                self.md = session.choose_model(data_root(self.data), self.model.get().strip() or None, self.crt)
+                self.md = session.choose_model(self.data, self.model.get().strip() or None, self.crt)
                 self._log_now(f"Loaded {self.md.mdl_name}, chassis {self.md.chassis.name}")
             except (EasyDasError, OSError) as e:
                 self.banner = ("bad", str(e))
         self.render()
 
     def procs(self):
-        """(name, title, reason it cannot run) of every procedure for this model."""
+        """(name, title, reason it cannot run, model data it belongs to) of every procedure for this model."""
         if self._procs is None and self.md:
             self._procs = []
-            for name in self.md.model.procedures + self.md.model.touch_up:
-                try:
-                    p = Procedure.load(self.md.procedure_path(name))
-                    self._procs.append((name, p.title, (p.check(self.md) or [""])[0]))
-                except EasyDasError as e:
-                    self._procs.append((name, "(missing)", str(e)))
+            sony = None if self.data else session.sony_model(self.md.mdl_name)
+            for md in filter(None, (self.md, sony)):
+                for name in md.model.procedures + md.model.touch_up:
+                    try:
+                        p = md.load_procedure(name)
+                        self._procs.append((name, p.title + (" (Sony's)" if md is sony else ""), (p.check(md) or [""])[0], md))
+                    except EasyDasError as e:
+                        self._procs.append((name, "(missing)", str(e), md))
         return self._procs or []
 
     def _port_name(self):
@@ -1143,7 +1151,7 @@ class App:
         """Run job() in the worker thread. Read all widgets before calling this."""
         if self.worker and self.worker.is_alive():
             return
-        alone = kind in ("meter", "files")  # needs no monitor
+        alone = kind in ("meter", "files", "guide")  # needs no service cable
         if self.md is None and not alone:
             self.banner = ("bad", "The monitor's model data is not loaded. See the Connect page.")
             return self.render()
@@ -1164,7 +1172,7 @@ class App:
 
         def body():
             crash.doing({"calibrate": "calibrating the monitor", "restore": "putting settings back into the monitor",
-                         "meter": "checking the colorimeter", "cable": "checking the cable"}.get(kind, f"working ({kind})"))
+                         "meter": "checking the colorimeter", "guide": "adjusting by hand", "cable": "checking the cable"}.get(kind, f"working ({kind})"))
             try:
                 job()
             except Exception as e:  # show all of them: a silent dead worker would look like a hang
@@ -1285,7 +1293,7 @@ class App:
             path = backup.new_path(md.chassis.name)
 
             def run(t):
-                mon = Monitor(t, md.bus)
+                mon = md.open(t)
                 connect(mon, md.chassis)
                 return backup.save_registers(mon, md, path, progress=progress)
             failed = self._with_port(port, run)
@@ -1311,9 +1319,11 @@ class App:
                 return
 
             def run(t):
-                mon = Monitor(t, md.bus, True)
+                mon = md.open(t, True)
                 connect(mon, md.chassis)
-                return session.put_back(md, mon, Path(path), self.log, on_phase=self._phase)
+                back = session.put_back(md, mon, Path(path), self.log, on_phase=self._phase)
+                exit_service(mon, md.chassis)
+                return back
             self.to_ui.put(("restored", str(self._with_port(port, run))))
         self.page = "calibrate"
         self.start("restore", job)
@@ -1335,28 +1345,34 @@ class App:
         self.calibrate([name])
 
     def do_selected(self):
-        self.calibrate([self.procs()[i][0] for i in self.listbox.curselection()], ask=True)
+        chosen = [self.procs()[i] for i in self.listbox.curselection()]
+        if len({id(p[3]) for p in chosen}) > 1:
+            self.banner = ("bad", "Run EasyDAS's own procedures and Sony's one after the other, not together.")
+            return self.render()
+        self.calibrate([p[0] for p in chosen], ask=True, md=chosen[0][3] if chosen else None)
 
-    def calibrate(self, names, ask=False):
-        md, port, driver, crt, covers = self.md, self._port_name(), self.driver.get(), self.crt, self.covers
+    def calibrate(self, names, ask=False, md=None):
+        md, port, driver, crt, covers = md or self.md, self._port_name(), self.driver.get(), self.crt, self.covers
         try:
             if crt is None:
                 raise EasyDasError("No Sony-type CRT is active. See the Connect page.")
             if not names:
                 raise EasyDasError("Choose a procedure first.")
-            procs = [Procedure.load(md.procedure_path(n)) for n in names]
+            procs = [md.load_procedure(n) for n in names]
         except (EasyDasError, OSError) as e:
             self.banner = ("bad", str(e))
             return self.render()
         wb = names == [session.white_balance(md)]
         self.run_state = dict(title=procs[0].title.strip() if len(procs) == 1 else f"{len(procs)} procedures", stage=0,
-                              phase="backup", stages=wb, doing="Backing up", since=time.time(), skip_size=wb and self.skip_size.get())
+                              phase="backup", stages=wb and stages_of(procs[0], md), white=wb, doing="Backing up", since=time.time(), skip_size=wb and self.skip_size.get())
         self.ended, self.page, self.aim = None, "calibrate", self.tone.get()
         self.login = self.at_login.get()
 
         def job():
             if ask and not self.confirm("This writes to the monitor's service memory, after a backup:\n\n"
                                         + "\n".join(f"{p.name}  {p.title}" for p in procs)):
+                raise Cancelled("Nothing was changed")
+            if (other := session.says_otherwise(md, crt)) and not self.confirm(f"{other}. Wrong values can spoil the picture. Go on anyway?"):
                 raise Cancelled("Nothing was changed")
             self._with_port(port, lambda t: self._calibrate(t, md, procs, driver, crt, covers))
         self.start("calibrate", job)
@@ -1414,7 +1430,7 @@ class App:
                     guard()
                     if s.name:
                         self.to_ui.put(("step", s.name))
-                res = session.calibrate(md, Monitor(t, md.bus), procs, op, stage, self, self.log, on_step=on_step,
+                res = session.calibrate(md, md.open(t), procs, op, stage, self, self.log, on_step=on_step,
                                         on_phase=self._phase, mode_back=lambda: displays.restore_mode(crt.device))
             for note in res.notes:
                 self.log(f"Good to know: {note}")
@@ -1427,7 +1443,7 @@ class App:
             displays.restore_mode(crt.device)
         if res.curve:  # now that nothing needs a flat video card any more
             curve.adopt(curve.describe(res.curve, crt), login)
-        elif res.checks:
+        elif res.checks or md.needs_person:
             curve.adopt(None)
         self.to_ui.put(("finished", res))
 
@@ -1474,7 +1490,7 @@ class App:
                     redraw |= phase != self.run_state.get("phase")
                     self.run_state.update(phase=phase, part=part)
                     if phase in ("verify", "curve"):
-                        self.run_state.update(stage=len(STAGES) - (phase == "verify"), goal=None, doing=(
+                        self.run_state.update(stage=len(self.run_state["stages"] or STAGES) - (phase == "verify"), goal=None, doing=(
                             "Checking the finished picture" if phase == "verify" else "Making the curve that lifts the shadows"))
                     if "bar" in self.live:
                         self.live["bar"]["value"] = part
@@ -1495,6 +1511,8 @@ class App:
                         from . import mac
 
                         mac.come_forward()
+                elif kind == "guide":
+                    redraw |= self._guide_message(*rest)
                 elif kind == "note":
                     self.banner = ("good", rest[0])
                 elif kind == "imported":
@@ -1533,6 +1551,13 @@ class App:
     def _stage(self, name) -> bool:
         """Follow the procedure. True if the page has to be drawn again."""
         r = self.run_state
+        row = r.get("stages") or STAGES
+        if row is not STAGES:
+            r["doing"], old = name, r.get("stage")
+            r["stage"] = row.index(stage_of(name)) + 1 if stage_of(name) in row else old or 1
+            if "doing" in self.live:
+                self.live["doing"].configure(text=name)
+            return r["stage"] != old
         hit = next((i for i, s in enumerate(STAGES, 1) if s.lower() in name.lower()), None)
         if name.startswith(("Color Temp", "Confirm")):  # announcements: the black level still comes after the first
             hit = None
@@ -1595,6 +1620,12 @@ class App:
             elif e.keysym in ("Left", "Right"):
                 self.show_screen(SCREENS[(at + (1 if e.keysym == "Right" else -1)) % len(SCREENS)][1])
             return
+        if self.busy == "guide" and not self.asking:
+            if e.keysym in ("Return", "KP_Enter"):
+                self._guide_next()
+            elif e.keysym == "Escape":
+                self.request_stop()
+            return
         if not self.asking or self.leaving:
             return
         if e.keysym in ("Return", "KP_Enter"):
@@ -1623,7 +1654,7 @@ class App:
         """With only the CRT, a dim line on it has to do instead of this window. Not for G2: it would dazzle."""
         if self.stage and self.asking and self.asking[0] == "action" and self.covers_now():
             s, values = self.asking[1], self.asking[2]
-            if self.blind(s) and s.title.strip() != "G2":
+            if self.blind(s) and s.title.strip() != "G2" and s.stage != "black level":
                 _, name, value, _, _ = values[self.live["at"]]
                 try:
                     self.stage.note(f"{s.title}:  {name} = {value}     Left/Right: change   Up/Down: choose   Enter: OK   Esc: menu")
@@ -1699,6 +1730,8 @@ class App:
 
     def _ask_action(self, c, s, values, info):
         key = re.sub(r"\s*\(.*\)", "", s.title).strip().lower()
+        if s.stage == "black level" and not self.md.needs_person:
+            key = "g2"
         if key == "g2":
             if self.g2_seen is not s:
                 self.g2_seen, self.g2_help = s, True
@@ -1714,7 +1747,7 @@ class App:
                 return
             label(c, "Now look at the CRT. Which one is it?", 18, bold=True).pack(fill="x", pady=(self.px(2), 0))
             self._examples(c, False)
-        own = key in GUIDE and (key != "screen size" or self.run_state.get("stages"))
+        own = key in GUIDE and (key != "screen size" or self.run_state.get("white"))
         title, lines = GUIDE[key] if own else (s.title, None)
         if key != "g2":
             label(c, title, 15, bold=True).pack(fill="x", pady=(self.px(2), self.px(6)))

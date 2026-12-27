@@ -46,9 +46,19 @@ class Target:
 
 
 _NUM = r"(\d+(?:\.\d+)?|\.\d+)"
-_TARGET = re.compile(rf"(?<![A-Za-z])([xyY])\s*=\s*{_NUM}(?:\s*(?:\+\s*/\s*-|\+-|±)\s*{_NUM})?\s*(cd|nit|f[tT]?-?L)?")
+_UNIT = r"(cd|nit|f[tT]?-?L)?"
+_TARGET = re.compile(rf"(?<![A-Za-z])([xyY])\s*=\s*{_NUM}\s*{_UNIT}(?:/m\^?2)?(?:\s*(?:\+\s*/\s*-|\+-|±)\s*{_NUM})?\s*{_UNIT}")
 # Limits, ranges and any other "=" form we do not fully understand.
 _UNCLEAR = re.compile(r"(?<![A-Za-z])[xyY]\s*(?:[<>≤≥]|=\s*(?![\d.\s])|=\s*[\d.]+\s*(?:-|~|to\b)\s*[\d.])")
+
+
+# "Y=130 +0/-3": the older program's way to say from 127 to 130. The unit can come first.
+_LOPSIDED = re.compile(rf"(?<![A-Za-z])([xyY]\s*=\s*){_NUM}\s*((?:cd|nit)[^\s+]*)?\s*\+\s*{_NUM}\s*(?:(?:cd|nit)[^\s/]*(?:/m\^?2)?)?\s*/\s*-\s*{_NUM}")
+
+
+def _centered(m) -> str:
+    value, up, down = float(m[2]), float(m[4]), float(m[5])
+    return f"{m[1]}{value + (up - down) / 2:g} +/-{(up + down) / 2:g} {m[3] or ''}"
 
 
 def parse_target(lines: list[str]) -> Target | None:
@@ -59,9 +69,10 @@ def parse_target(lines: list[str]) -> Target | None:
     text = "\n".join(lines)
     if _UNCLEAR.search(text):
         return None
+    text = _LOPSIDED.sub(_centered, text)
     found: dict[str, tuple[float, float]] = {}
-    for key, value, tol, unit in _TARGET.findall(text):
-        v = float(value)
+    for key, value, early, tol, late in _TARGET.findall(text):
+        v, unit = float(value), early or late
         t = float(tol) if tol else 0.003 if key != "Y" else v * 0.03
         if unit.lower().startswith("f"):  # foot-lamberts
             v, t = v * 3.4263, t * 3.4263
@@ -216,7 +227,7 @@ def adjust(target: Target, limits: list[tuple[int, int]], start: list[int],
                 # Light follows the beam current with a power above 1. What came of it, without the other registers' part?
                 per_error = math.log1p(target.Y[1] / target.Y[0])
                 others = sum(slopes[i][-1] * (new[i] - old[i]) for i in range(n) if i != power)
-                if (e_new[-1] - e[-1] - others) * per_error < 0.3 * up / old[power]:
+                if (e_new[-1] - e[-1] - others) * per_error < 0.3 * up / max(old[power], up):
                     log(f"      {new} -> {r_new} (the monitor limits itself: not going above {old[power]})")
                     limits[power] = limits[power][0], old[power]
                     goto(old)
@@ -261,6 +272,8 @@ class Check:
             if want and abs(getattr(self.white, c) - want[0]) > 0.008:  # the tolerance of Sony's own final check
                 out.append(f"white has {c}={getattr(self.white, c):.3f} instead of {want[0]:.3f}")
                 break
+        if self.target.Y and self.white.Y < 0.7 * self.target.Y[0]:  # not closer: some are adjusted with a smaller white
+            out.append(f"white is dim ({self.white.Y:.0f} cd/m2 instead of {self.target.Y[0]:.0f})")
         if self.black.Y > 0.06:
             out.append(f"black glows ({self.black.Y:.2f} cd/m2)")
         return out
@@ -303,6 +316,7 @@ class AutoOperator:
         self._placed = False
         self.alone = False  # nobody is there to set the black level by eye
         self.start_g2: int | None = None  # a black level that somebody found earlier, to start from
+        self._moved = False  # did an adjustment change anything since the last question whether to repeat?
         self._matched = False  # the cable and the picture belong to the same monitor
         self.tone = "sRGB"  # what the curve aims for; empty: no curve
         self._floor: float | None = None
@@ -362,8 +376,13 @@ class AutoOperator:
         self.sleep(5)
         most = min(self.measure().Y for _ in range(4))  # it sags while it is on
         write(i, max(lo, top - step))
-        if most >= full - tol or abs(self.measure().Y - most) > 0.03 * most:
+        if most >= full - tol:
             raise failed
+        if abs(self.measure().Y - most) > 0.03 * most:
+            # Or the search stopped right where the limiter sets in. Then a little more drive gives no more light.
+            write(i, more := min(hi, round(top * 1.05) + 1))
+            if more == top or self.measure().Y > 1.03 * most:
+                raise failed
         level = most
         for _ in range(3):
             level *= 0.97
@@ -377,7 +396,7 @@ class AutoOperator:
             if goal.met(later) and abs(later.Y - r.Y) <= 0.01 * r.Y:  # it does not sag any more
                 self.lowered[asked] = goal
                 self.notes.append(
-                    f"{asked[1]}: this tube reaches about {most:.0f} cd/m2 on a full white screen, where Sony asks for {full:g}. "
+                    f"{asked[1]}: this tube reaches about {most:.0f} cd/m2 on a full white screen, where {full:g} is asked for. "
                     f"The monitor's own current limiter stops it there, which is normal for an aged tube. It was set to "
                     f"{later.Y:.0f} cd/m2 with the color on target.")
                 self.log("      NOTE: " + self.notes[-1])
@@ -403,9 +422,12 @@ class AutoOperator:
 
     @staticmethod
     def _brightness_register(s, mon) -> int | None:
-        """Which of the registers sets Y? Sony's text says so: "Adjust Y with CMaxBMax"."""
+        """Which of the registers sets Y? In an imported procedure, only its text says so."""
         m = re.search(r"Adjust Y with (\w+)", " ".join(s.lines))
         want = m[1].lower() if m else ""
+        if s.labels:
+            m = m or re.search(r"Adjust (\w+) for (?:Y\b|: Y ?=)", " ".join(s.lines))
+            return next((i for i, t in enumerate(s.labels) if m and t.lower() == m[1].lower()), None)
         return next((i for i, h in enumerate(s.adjust) if mon.name(h).strip().replace("_", "").lower() == want), None)
 
     def wait_until_stable(self, limit: int = 60, pause: float = 5.0) -> None:
@@ -419,7 +441,48 @@ class AutoOperator:
             self.sleep(pause)
         raise EasyDasError("The luminance never became stable")
 
+    # -------------------------------------------------------- our own recipes say what they want in so many fields
+    def _stage(self, runner, s) -> str:
+        again = "READJUST" in s.buttons
+        if s.kind == "steady":
+            self.wait_until_stable()
+            return "OK"
+        if s.kind == "look":
+            return self._grays(runner, s, again)
+        self.goal = s.target
+        if s.kind == "eye" or s.target is None:
+            self._placed = False
+            if s.stage == "black level" and len(s.adjust) == 1 and not runner.md.needs_person:
+                return self._black_by_eye(runner, s, "OK")
+            if self._g2 and self._g2[0] == s.step.index:  # another one by eye right after it: not again when the colors are redone
+                self._g2 = s.step.index + 1, self._g2[1]
+            return self.human.screen(runner, s)
+        if s.kind == "check":
+            r = self.measure()
+            ok = s.target.met(r)
+            self.log(f"      check {s.target}: {r} {'passes' if ok else 'fails'}")
+            return "OK" if ok else "READJUST" if again and s.visits <= 3 else self.human.screen(runner, s)
+        return self._turn(runner, s, s.target, s.power, s.white or s.title)
+
+    def _grays(self, runner, s, again: bool) -> str:
+        """What a person would do by eye: do the grays have the color of white?"""
+        shown, white, off = runner.pattern, self._look(runner, 3), 0.0
+        for level in (90, 128, 180, 220):
+            r = self._look(runner, exact=(level,) * 3)
+            if r.Y > 0.5:
+                off = max(off, math.hypot(r.x - white.x, r.y - white.y))
+        runner.show(shown)
+        self.log(f"      grays differ from white by {off:.3f} at most")
+        if off <= 0.02:
+            return "OK"
+        if again and s.visits <= 2:
+            return "READJUST"
+        self.notes.append(f"{s.white or s.title}: some grays are tinted compared with white (by {off:.3f} in x and y).")
+        return "OK"
+
     def screen(self, runner, s) -> str:
+        if s.kind:
+            return self._stage(runner, s)
         text = " ".join([s.title, *s.lines]).lower()
         if set(s.buttons) == {"TEST", "BYPASS", "CANCEL"}:
             self.log("      skipping the test of the old settings")
@@ -431,30 +494,17 @@ class AutoOperator:
             if "stabili" in text and "luminance" in text:
                 self.wait_until_stable()
                 return forward
+            if "READJUST" in s.buttons and re.search(r"repeat the last \w+ steps", text):
+                again, self._moved = self._moved and s.visits < self.MAX_ROUNDS, False
+                self.log("      once more" if again else "      no need to repeat")
+                return "READJUST" if again else forward
             plain = not set(s.buttons) - {forward, "CANCEL"} and not s.readbacks
             return forward if plain else self.human.screen(runner, s)
         self.goal = target = parse_target(s.lines)
         if target is None:
             self._placed = False
-            if s.title.strip() == "G2":
-                # Sony shows all sixteen gray bars here. The bright ones dazzle just when nearly black ones have
-                # to be told apart, so show only dark squares. This is a rough setting: _black_level refines it.
-                self._g2, self._rounds = (s.step.index + 1, s.adjust[0]), 0
-                if self.alone:
-                    self._placed = True  # that was checked before anything was changed
-                    if self.start_g2 is None:
-                        self._rough_g2(runner, s.adjust[0])
-                    else:
-                        lo, hi = runner.mon.limits(s.adjust[0])
-                        runner.write_adjust(s.adjust[0], max(lo, min(hi, self.start_g2)))
-                        self.log(f"      G2 {self.start_g2}, as given")
-                    runner.show(replace(runner.pattern, number=10, exact=None))
-                    return forward
-                runner.show(replace(runner.pattern, number=100))
-                try:
-                    return self.human.screen(runner, s)
-                finally:
-                    runner.show(replace(runner.pattern, number=10))
+            if s.title.strip() == "G2":  # in Sony's own files
+                return self._black_by_eye(runner, s, forward)
             return self.human.screen(runner, s)
         mon = runner.mon
         if s.title.lower().startswith("confirm"):  # a check, not an adjustment: touch nothing
@@ -462,13 +512,38 @@ class AutoOperator:
             ok = target.met(r)
             self.log(f"      check {target}: {r} {'passes' if ok else 'fails'}")
             return forward if ok else "READJUST" if "READJUST" in s.buttons else self.human.screen(runner, s)
+        return self._turn(runner, s, target, self._brightness_register(s, mon), re.sub(r".*\((.*)\).*", r"\1", s.title))
+
+    def _black_by_eye(self, runner, s, forward: str) -> str:
+        """Usual are sixteen gray bars. The bright ones dazzle just when nearly black ones have to be told apart, so show only dark
+        squares. This is a rough setting: _black_level refines it."""
+        self._g2, self._rounds = (s.step.index + 1, s.adjust[0]), 0
+        if self.alone:
+            self._placed = True  # that was checked before anything was changed
+            if self.start_g2 is None:
+                self._rough_g2(runner, s.adjust[0])
+            else:
+                lo, hi = runner.mon.limits(s.adjust[0])
+                runner.write_adjust(s.adjust[0], max(lo, min(hi, self.start_g2)))
+                self.log(f"      black level {self.start_g2}, as given")
+            runner.show(replace(runner.pattern, number=10, exact=None))
+            return forward
+        runner.show(replace(runner.pattern, number=100))
+        try:
+            return self.human.screen(runner, s)
+        finally:
+            runner.show(replace(runner.pattern, number=10))
+
+    def _turn(self, runner, s, target: Target, by: int | None, white: str) -> str:
+        """Bring the light and the color to the target. by: which of the registers sets the light."""
+        mon, forward = runner.mon, next(b for b in self.FORWARD if b in s.buttons)
         if not self._matched:
             self._match_cable(runner)
         before = [mon.read(h) for h in s.adjust]
-        asked = str(target), re.sub(r".*\((.*)\).*", r"\1", s.title)  # the same target at another color is another matter
+        asked = str(target), white  # the same target at another color is another matter
         self.goal = target = self.lowered.get(asked, target)
         self.log(f"      target {target}, using " + ", ".join(mon.name(h) for h in s.adjust))
-        limits, by = [mon.limits(h) for h in s.adjust], self._brightness_register(s, mon)
+        limits = [mon.limits(h) for h in s.adjust]
         self._tried = before[by] if by is not None else 0
 
         def write(i, v):
@@ -505,21 +580,35 @@ class AutoOperator:
         if by is not None and target.Y:
             r = self._ease(write, by, mon.read(s.adjust[by]), limits[by][0], target, r)
         self.log(f"      done: {r}")
+        self._moved |= [mon.read(h) for h in s.adjust] != before
         name = s.title or f"step {s.step.index}"
         if "READJUST" in s.buttons:
             # This step and an earlier one disturb each other: go round until neither needs changing.
             if s.visits < self.MAX_ROUNDS and [mon.read(h) for h in s.adjust] != before:
                 return "READJUST"
         self.results.append((name, target, r))
-        if s.title.startswith("Drive") and (index := self._find(mon, "COLOR_INDEX")) is not None:
+        if (s.stage == "white" and s.white and target.x or s.title.startswith("Drive")) and (index := self._find(mon, "COLOR_INDEX")) is not None:
             self._presets[asked[1]] = mon.read(index), target
             if "READJUST" in s.buttons and len(self._presets) == 1:
                 self._black_level(runner, r)
         return forward
 
-    @staticmethod
-    def _find(mon, name: str) -> int | None:
-        return next((h for h, r in mon.bus.registers.items() if r.name.strip() == name), None)
+    ROLES = {"G2": "screen", "COLOR_MODE": "mode", "COLOR_INDEX": "preset", "CONTRAST": "contrast", "BRIGHTNESS": "brightness"}
+
+    @classmethod
+    def _find(cls, mon, name: str) -> int | None:
+        """The register of this name. In our own tables it is called by its role, and the entry with the real limits comes last."""
+        want = (name, cls.ROLES.get(name))
+        return max((h for h, r in mon.bus.registers.items() if r.name.strip() in want), default=None)
+
+    def _knobs(self, runner, preset: int) -> dict[int, int] | None:
+        """What to set to look at a finished preset. None if this chassis lacks one of them."""
+        regs = {n: self._find(runner.mon, n) for n in ("COLOR_MODE", "COLOR_INDEX", "CONTRAST", "BRIGHTNESS")}
+        rest = getattr(runner, "rest", None)
+        if rest is None and (None in regs.values() or runner.md.chassis.name not in ("CR1", "CRV", "DEMO")) or None in [v for n, v in regs.items() if n != "COLOR_MODE"]:
+            return None
+        want = {"COLOR_MODE": 0, "COLOR_INDEX": preset, "CONTRAST": (rest or {}).get("contrast", 255), "BRIGHTNESS": (rest or {}).get("brightness", 128)}
+        return {h: want[n] for n, h in regs.items() if h is not None}
 
     def _look(self, runner, number: int = 3, exact: tuple | None = None) -> Reading:
         """Measure a full-screen pattern: 3 white, 10 black, or exactly these 8-bit levels."""
@@ -530,12 +619,20 @@ class AutoOperator:
     def _match_cable(self, runner) -> None:
         """With two monitors the cable can be in one and the picture on the other. Dim the one with the cable and look."""
         mon, shown = runner.mon, runner.pattern
-        regs = [h for h in (self._find(mon, "CONTRAST"), self._find(mon, "G2")) if h is not None]
+        regs, old = [h for h in (self._find(mon, "CONTRAST"), self._find(mon, "G2")) if h is not None], runner.md.needs_person
+        if old:
+            knobs = [runner.md.chassis.item(n) for n in ("contrast", "brightness")]
+            regs = [h for h in knobs if mon.read(h) > mon.limits(h)[0]]  # Sony's older scripts have one of them all the way down
+            if not regs:
+                return  # the next adjustment will tell
         if not regs:
             self._matched = True
             return
         gray = (150,) * 3  # on full white a current limiter could hide the change
         bright = self._look(runner, exact=gray).Y
+        if old and bright < 2:  # as good as black: turning it down would prove nothing
+            runner.show(shown)
+            return
         for h in regs:
             was, (lo, hi) = mon.read(h), mon.limits(h)
             try:
@@ -589,7 +686,7 @@ class AutoOperator:
         runner.show(Pattern(3))
         if value == start:
             return
-        self.log(f"      G2 {start} -> {value}. Doing the colors again with that")
+        self.log(f"      black level {start} -> {value}. Doing the colors again with that")
         self.results.clear()
         self.notes.clear()
         self.lowered.clear()
@@ -604,7 +701,7 @@ class AutoOperator:
         for _ in range(40):
             gray, white = self._look(runner, exact=(DARK,) * 3).Y, self._look(runner, 3).Y
             dark = gray < white * DARK_SHARE or white < 5
-            self.log(f"      G2 {value}: dark gray {gray:.3f}, white {white:.1f} cd/m2 -> {'up' if dark else 'down'}")
+            self.log(f"      black level {value}: dark gray {gray:.3f}, white {white:.1f} cd/m2 -> {'up' if dark else 'down'}")
             if was is not None and dark != was:
                 step //= 2
                 if step < 2:
@@ -616,7 +713,7 @@ class AutoOperator:
             value = new
             runner.write_adjust(reg, value)
             self.sleep(1.5)
-        raise EasyDasError("The black level could not be found: the picture stays too dark or too bright, whatever G2 is set to")
+        raise EasyDasError("The black level could not be found: the picture stays too dark or too bright, whatever it is set to")
 
     def _aim_g2(self, runner, reg: int, want: float, start: int, gray: float, reach: int) -> int:
         """Move G2 until dark gray gives this much light, or as close as whole steps come. Black must stay black."""
@@ -637,7 +734,7 @@ class AutoOperator:
             runner.write_adjust(reg, new)
             self.sleep(1)
             seen[new] = self._look(runner, exact=(DARK,) * 3).Y
-            self.log(f"      G2 {new} -> dark gray {seen[new]:.3f} cd/m2 (aiming for {want:.3f})")
+            self.log(f"      black level {new} -> dark gray {seen[new]:.3f} cd/m2 (aiming for {want:.3f})")
         value = min(seen, key=lambda v: abs(off(v)))
         runner.write_adjust(reg, value)
         return self._no_glow(runner, reg, value)
@@ -658,20 +755,19 @@ class AutoOperator:
     def make_curve(self, runner) -> Curve | None:
         """The last step: full contrast, and a curve for the video card that gives the shadows back."""
         mon = runner.mon
-        regs = {n: self._find(mon, n) for n in ("COLOR_MODE", "COLOR_INDEX", "CONTRAST", "BRIGHTNESS")}
-        if None in regs.values() or not self._presets or not self.tone:
+        if not self._presets or not self.tone or not self._knobs(runner, 0):
             return None
         self.goal = None
         main = MAIN if MAIN in self._presets else next(iter(self._presets))
         self.log(f"Making the curve for the video card ({main}, {self.tone})")
-        for n, v in (("COLOR_MODE", 0), ("COLOR_INDEX", self._presets[main][0]), ("CONTRAST", 255), ("BRIGHTNESS", 128)):
-            mon.write(regs[n], v)
+        for h, v in self._knobs(runner, self._presets[main][0]).items():
+            mon.write(h, v)
         self.sleep(3)
         white = self._look(runner, 3)
         if self._g2:  # the last say on black: with the preset, contrast and brightness that stay
             reg, want = self._g2[1], white.Y * DARK_SHARE
             g2, gray = mon.read(reg), self._look(runner, exact=(DARK,) * 3).Y
-            self.log(f"      G2 {g2}: dark gray {gray:.3f} cd/m2 (aiming for {want:.3f})")
+            self.log(f"      black level {g2}: dark gray {gray:.3f} cd/m2 (aiming for {want:.3f})")
             self._aim_g2(runner, reg, want, g2, gray, 8)
             white = self._look(runner, 3)
         answer = Response(white, [self._look(runner, exact=c) for c in ((255, 0, 0), (0, 255, 0), (0, 0, 255))])
@@ -714,16 +810,15 @@ class AutoOperator:
     def verify(self, runner) -> list[Check]:
         """Measure every preset once more when all is done, the way it was saved."""
         mon = runner.mon
-        names = ("COLOR_MODE", "COLOR_INDEX", "CONTRAST", "BRIGHTNESS")
-        regs = [self._find(mon, n) for n in names]
-        if None in regs or not self._presets:
+        regs = self._knobs(runner, 0) if self._presets else None
+        if not regs:
             return []
         self.goal = None
         self.log("Checking the finished picture")
         before = [mon.read(h) for h in regs]
         try:
             for preset, (index, target) in self._presets.items():
-                for h, v in zip(regs, (0, index, 255, 128)):
+                for h, v in self._knobs(runner, index).items():
                     mon.write(h, v)
                 self.sleep(2)
                 c = Check(preset, *(self._look(runner, n) for n in (3, 10)), target)

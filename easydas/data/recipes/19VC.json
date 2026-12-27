@@ -1,0 +1,58 @@
+{
+  "family": "19VC",
+  "rest": {"contrast": 255, "brightness": 128},
+  "whites": {"9300K": [0.283, 0.298], "5000K": [0.346, 0.359]},
+  "variants": {"19VC-1": {}},
+  "steps": [
+    {"set": {"preset": 1, "control1": 0, "screen": 170, "contrast": 255, "brightness": 128,
+             "bias.r.low": 128, "bias.r.high": 128, "bias.g.low": 128, "bias.g.high": 128, "bias.b.low": 128, "bias.b.high": 128,
+             "lift.low": 0, "lift.high": 140, "gain.r": 185, "gain.g": 185, "gain.b": 185,
+             "light.dim": 45, "light.low": 145, "light.high": 115}},
+    {"save": "colors"},
+    {"set": {"fine_temp": 0}},
+
+    {"each": [
+      {"white": "9300K", "gain": "gain.r", "light": [140, 2]},
+      {"white": "5000K", "gain": "gain.g", "light": [85, 2]}
+    ], "steps": [
+      {"label": "$white"},
+      {"only": {"value": "$white", "is": ["5000K"]}, "steps": [
+        {"copy": ["bias.r.low", "bias.r.high", "bias.g.low", "bias.g.high", "bias.b.low", "bias.b.high",
+                  "lift.low", "lift.high", "gain.r", "gain.g", "gain.b", "light.dim", "light.low", "light.high"], "from": 1, "to": 2},
+        {"save": "colors"},
+        {"set": {"gain.r": 200}}
+      ]},
+      {"turn": ["bias.r.high", "bias.g.high", "bias.b.high"], "name": "darkest glow", "picture": "black",
+       "set": {"contrast": 0, "brightness": 255}, "white": "$white", "xy": 0.005, "light": [6, 1]},
+      {"only": {"value": "$white", "is": ["9300K"]}, "steps": [
+        {"reference": {"of": "bias.{}.high", "pick": "lowest"}}
+      ]},
+      {"set": {"bias.$ref.low": "255 - {bias.$ref.high}"}},
+      {"turn": ["gain.b", "$gain", "light.high"], "name": "brightest white", "picture": "half",
+       "set": {"contrast": 255}, "xy": 0.002, "light": "$light", "power": "light.high"},
+      {"turn": ["bias.$other1.low", "bias.$other2.low"], "name": "dark gray", "picture": "gray30",
+       "set": {"brightness": 128}, "xy": 0.005},
+      {"turn": ["gain.b", "$gain", "light.low"], "name": "white", "picture": "half",
+       "xy": 0.005, "light": "$light", "power": "light.low", "again": true},
+      {"turn": ["light.dim"], "name": "dimmest white", "picture": "white", "set": {"contrast": 0}, "light": [8, 1]},
+      {"save": "colors"},
+      {"set": {"contrast": 255}},
+      {"only": {"value": "$white", "is": ["9300K"]}, "steps": [
+        {"turn": ["contrast"], "name": "contrast", "light": [110, 2]}
+      ]},
+      {"steady": true, "picture": "white"},
+      {"only": {"value": "$white", "is": ["9300K"]}, "steps": [
+        {"set": {"limit.normal": "{beam} + 2"}},
+        {"save": "service"},
+        {"set": {"contrast": 255}}
+      ]},
+      {"check": 0.008, "back": "$white"},
+      {"look": true, "picture": "steps", "back": "$white"},
+      {"set": {"brightness": 128}}
+    ]},
+    {"set": {"preset": 1}},
+    {"set": {"contrast": 217, "brightness": 128}},
+    {"set": {"control1": 32}},
+    {"save": "service"}
+  ]
+}

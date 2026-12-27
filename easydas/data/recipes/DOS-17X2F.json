@@ -1,0 +1,82 @@
+{
+  "family": "DOS-17X2F",
+  "whites": {"9300K": [0.283, 0.298], "5000K": [0.345, 0.358]},
+  "rest": {"contrast": 255, "brightness": 80},
+  "values": {
+    "start_brightness": 100, "abl_light": [120, 2], "end_contrast": [117.5, 7.5],
+    "end_preset": 0, "fine_temp": 127, "end_count": 1,
+    "average": [
+      {"r": "light.dim"}, {"r": "light.low"}, {"r": "light.high"}, {"r": "gain.g"}, {"r": "gain.b"},
+      {"r": "bias.r.high"}, {"r": "bias.r.low"}, {"r": "bias.g.high"}, {"r": "bias.g.low"},
+      {"r": "bias.b.high"}, {"r": "bias.b.low"}
+    ]
+  },
+  "variants": {
+    "DOS-17X2F-1": {},
+    "DOS-17X2F-2": {"values": {"start_brightness": 80, "end_preset": 1, "fine_temp": 0, "end_count": 4}},
+    "DOS-17X2F-3": {"values": {"abl_light": [110, 2], "end_contrast": [107.5, 7.5]}}
+  },
+  "steps": [
+    {"set": {"preset_count": 4, "preset": 1, "limit.normal": 110, "brightness": "$start_brightness", "contrast": 255,
+             "light.dim": 75, "light.low": 155, "light.high": 120, "gain.g": 125, "gain.b": 125,
+             "bias.r.high": 85, "bias.r.low": 85, "bias.g.high": 85, "bias.g.low": 85,
+             "bias.b.high": 85, "bias.b.low": 85, "lift.high": 160, "lift.low": 50}},
+    {"save": "colors"},
+    {"set": {"control1": 0, "limit.loop": 3, "fine_temp": 0}},
+    {"eye": ["screen"], "picture": "steps+green", "see": "darkest_out_second_visible"},
+
+    {"each": [
+      {"white": "9300K", "preset": 1, "dark_xy": 0.015, "light": [140, 2]},
+      {"white": "5000K", "preset": 3, "dark_xy": 0.025, "light": [100, 2]}
+    ], "steps": [
+      {"only": {"value": "$preset", "is": [3]}, "steps": [
+        {"set": {"preset": 3, "brightness": "$start_brightness", "contrast": 255,
+                 "light.dim": 75, "light.low": 155, "light.high": 120, "gain.g": 125, "gain.b": 125,
+                 "bias.r.high": 85, "bias.r.low": 85, "bias.g.high": 85, "bias.g.low": 85,
+                 "bias.b.high": 85, "bias.b.low": 85, "lift.high": 160, "lift.low": 50,
+                 "control1": 0, "limit.loop": 3}}
+      ]},
+      {"label": "$white"},
+      {"turn": ["bias.r.high", "bias.g.high", "bias.b.high"], "name": "darkest glow", "picture": "black",
+       "set": {"contrast": 0, "brightness": 255}, "white": "$white", "xy": "$dark_xy", "light": [6, 1]},
+      {"only": {"value": "$preset", "is": [1]}, "steps": [
+        {"reference": {"of": "bias.{}.high", "pick": "lowest"}}
+      ]},
+      {"set": {"bias.$ref.low": "85 + cut((85 - {bias.$ref.high}) * 80 / (255 - 80))"}},
+      {"turn": ["gain.g", "gain.b", "light.high"], "name": "brightest white", "picture": "white",
+       "set": {"contrast": 255, "brightness": 255}, "xy": 0.008, "light": "$light", "power": "light.high"},
+      {"turn": ["bias.$other1.low", "bias.$other2.low"], "name": "dark gray", "picture": "gray30",
+       "set": {"brightness": 80}, "xy": "$dark_xy"},
+      {"turn": ["gain.g", "gain.b", "light.low"], "name": "white", "picture": "white",
+       "xy": 0.008, "light": "$light", "power": "light.low", "again": true},
+      {"turn": ["light.dim"], "name": "dimmest white", "set": {"contrast": 0}, "light": [8, 1]},
+      {"save": "colors"},
+      {"only": {"value": "$preset", "is": [1]}, "steps": [
+        {"turn": ["contrast"], "name": "contrast", "set": {"contrast": 255}, "light": "$abl_light"},
+        {"set": {"limit.normal": "{beam}"}},
+        {"save": "service"}
+      ]},
+      {"set": {"contrast": 255, "brightness": 255}},
+      {"steady": true, "picture": "white"},
+      {"check": 0.008, "picture": "white", "set": {"brightness": 80}, "back": "$white"},
+      {"look": true, "picture": "steps", "back": "$white"},
+      {"save": ["service", "colors"]}
+    ]},
+
+    {"each": "$average", "steps": [
+      {"set": {"preset": 1}},
+      {"note": {"a": "{$r}"}},
+      {"set": {"preset": 3}},
+      {"note": {"b": "{$r}"}},
+      {"set": {"preset": 2}},
+      {"set": {"$r": "cut(({a} + {b}) / 2)"}}
+    ]},
+    {"save": "colors"},
+    {"eye": ["screen"], "picture": "steps", "set": {"preset": 1, "brightness": 80, "contrast": 255},
+     "white": "9300K", "see": "darkest_out_second_visible"},
+    {"turn": ["contrast"], "name": "contrast", "picture": "white", "light": "$end_contrast"},
+    {"set": {"brightness": 80, "contrast": 255, "preset": "$end_preset", "fine_temp": "$fine_temp",
+             "preset_count": "$end_count", "limit.loop": 5, "control1": 33}},
+    {"save": "service"}
+  ]
+}

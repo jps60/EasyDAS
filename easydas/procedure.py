@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 from . import EasyDasError
+from .autocal import Target
 from .datafiles import ModelData, cstr
 from .ecs import Monitor
 from .patterns import KINDS, Pattern
@@ -140,6 +141,12 @@ class Screen:
     readbacks: list[int] = field(default_factory=list)
     visits: int = 1
     trouble: str = ""  # why the program could not do this step itself
+    labels: list[str] = field(default_factory=list)  # what the text calls the adjustments, if not by the registers' names
+    kind: str = ""
+    target: Target | None = None
+    power: int | None = None
+    white: str = ""
+    stage: str = ""
 
 
 class Operator(Protocol):
@@ -155,7 +162,7 @@ _TOKEN = re.compile(r"\s*(V\d+|\d+|[-+*/&()])")
 
 
 def evaluate(expr: str, v: dict[int, int], log: Callable[[str], None] = lambda s: None) -> tuple[int, int]:
-    """'V2=(V1*10+110)/137' -> (2, value). Float arithmetic, truncated to 16 bits at the end."""
+    """'V2=(V1*3+20)/7' -> (2, value). Float arithmetic, truncated to 16 bits at the end."""
     m = re.fullmatch(r"\s*V(\d+)\s*=(.+)", expr)
     if not m or not 1 <= int(m[1]) <= 99:
         raise EasyDasError(f"Cannot understand the sum {expr!r}")

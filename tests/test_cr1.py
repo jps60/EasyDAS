@@ -1,18 +1,18 @@
-"""Sony's real data, if it was imported on this PC, with cr1_wb running on a simulated CR1 tube."""
+"""The recipe for the CR1 chassis, on a simulated tube that behaves as a real HP P1130 did."""
+import json
+from importlib.resources import files
+
 import pytest
 
-from easydas import session
+from easydas import own, session
 from easydas.autocal import AutoOperator
 from easydas.colorimeters import Reading
-from easydas.datafiles import load_model, load_model_db
 from easydas.displays import Display, Edid
 from easydas.ecs import Monitor
-from easydas.importer import data_root, status
-from easydas.procedure import Procedure
+from easydas.recipe import Recipe
 from easydas.sim import SimColorimeter, SimDisplay, SimTransport
 
-
-pytestmark = pytest.mark.skipif(status() is None, reason="Sony's WinDAS files are not imported")
+BEAM = bytes.fromhex(own.table("chassis")["CR1"]["beam"][0])
 
 
 class Cr1Colorimeter(SimColorimeter):
@@ -25,34 +25,44 @@ class Cr1Colorimeter(SimColorimeter):
             return self.mon.read(self.mon.bus.by_name(name).handle)
 
         self.readings += 1
-        bright, contrast = reg("BRIGHTNESS"), reg("CONTRAST") / 255
+        bright, contrast = reg("brightness"), reg("contrast") / 255
         up = max(0.0, (bright - 128) / 127)  # 0 at centre brightness, 1 at maximum
-        if reg("COLOR_MODE") == 3:
-            gain = reg("SRGB_CONT") / 200
+        if reg("mode") == 3:
+            gain = reg("srgb.contrast") / 200
         else:
-            low = reg("CONT_MIN") / 140
-            gain = ((1 - up) * reg("C_MAX_B_CENT") + up * reg("C_MAX_B_MAX")) / 160 * (low + (1 - low) * contrast)
+            low = reg("light.dim") / 140
+            gain = ((1 - up) * reg("light.low") + up * reg("light.high")) / 160 * (low + (1 - low) * contrast)
         total = [0.0, 0.0, 0.0]
         for g, code, ((x, y), peak) in zip("RGB", self.display.pattern.rgb(), self.GUNS):
-            bkg = (1 - up) * reg(f"{g}_BKG_B_CENT") + up * reg(f"{g}_BKG_B_MAX")
-            bias = (bkg - 110) / 500 + (reg("G2") - self.G2) / 400 + (reg(f"BCF_{g}_CRCT") - 128) / 500
-            beam = max(0.0, gain * code / 255 * reg(f"{g}_DRIVE") / 200 + 0.255 * up + bias)
+            bkg = (1 - up) * reg(f"bias.{g.lower()}.low") + up * reg(f"bias.{g.lower()}.high")
+            bias = (bkg - 110) / 500 + (reg("screen") - self.G2) / 400 + (reg(f"aging.{g.lower()}") - 128) / 500
+            beam = max(0.0, gain * code / 255 * reg(f"gain.{g.lower()}") / 200 + 0.255 * up + bias)
             r = Reading.from_xyY(x, y, beam**2.3 * peak)
             for i, v in enumerate((r.X, r.Y, r.Z)):
                 total[i] += v
         return Reading(*(v * self.rng.gauss(1, self.noise) for v in total))
 
 
-class Presets(SimTransport):
+class Cr1(SimTransport):
+    """Also says how much current the tube draws."""
+
+    def send(self, pkt):
+        super().send(pkt)
+        if pkt[:-1] == BEAM:
+            out = bytes([0x50, 5, 0, 77])
+            self._reply = out + bytes([sum(out)])
+
+
+class Presets(Cr1):
     """Like the monitor: "color save" keeps the colors under the current preset, choosing a preset brings them back."""
-    NAMES = ("R_DRIVE", "G_DRIVE", "B_DRIVE", "R_BKG_B_CENT", "R_BKG_B_MAX", "G_BKG_B_CENT", "G_BKG_B_MAX",
-             "B_BKG_B_CENT", "B_BKG_B_MAX", "CONT_MIN", "C_MAX_B_CENT", "C_MAX_B_MAX")
+    NAMES = ("gain.r", "gain.g", "gain.b", "bias.r.low", "bias.r.high", "bias.g.low", "bias.g.high",
+             "bias.b.low", "bias.b.high", "light.dim", "light.low", "light.high")
 
     def __init__(self, md, start=None):
         self.kept = {}
         self.bus, self.mem = md.bus, {}
         self.where = {md.bus.by_name(n).handle: md.bus.registers[md.bus.by_name(n).handle] for n in self.NAMES}
-        self.index = md.bus.registers[md.bus.by_name("COLOR_INDEX").handle]
+        self.index = md.bus.registers[md.bus.by_name("preset").handle]
         self.save = md.bus.registers[md.chassis.item("color_save")]
         super().__init__(md.bus, start)
 
@@ -106,52 +116,43 @@ class Ui:
     confirm_restore = confirm
 
 
-def test_every_model_loads():
-    root = data_root()
-    models = load_model_db(root)
-    assert len(models) == 225
-    for name in {m.mdl for m in models}:
-        md = load_model(root, name)
-        assert md.bus.registers and md.chassis.name
-
-
 def test_p1130_is_recognised():
     crt = Display("X", (0, 0, 1, 1), 85, True, Edid("HWP12D3", "", "", 45, 2002, True, (40, 30)))
-    assert session.choose_model(data_root(), None, crt).mdl_name == "9358.mdl"
-    assert session.choose_model(data_root(), "CPD-G520", None).mdl_name == "3549.mdl"
+    assert session.choose_model(None, None, crt).mdl_name == "P1130"
+    assert session.choose_model(None, "cpd-g520", None).variant == "CR1-1"
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_real_white_balance(tmp_path, seed):
-    md = load_model(data_root(), "9358")
-    sim = SimTransport(md.bus)
+    md = own.load("P1130")
+    sim = Cr1(md.bus)
     mon, display, ui, log = Monitor(sim, md.bus), SimDisplay(), Ui(), []
     col = Cr1Colorimeter(mon, display, seed=seed)
     human = session.HumanOperator(ui, display, colorimeter=col)
     op = AutoOperator(col, human, lambda *a: None, 0, log.append, lambda s: None)
     placed = []
     op.place = lambda: session.place_meter(placed.append, display, col, log.append, lambda s: None)
-    session.calibrate(md, mon, [Procedure.load(md.procedure_path("cr1_wb"))], op, display, ui, log.append,
+    session.calibrate(md, mon, [md.load_procedure("CR1-1")], op, display, ui, log.append,
                       lambda s: None, tmp_path)
-    assert ui.seen == ["Screen Size", "Warm-Up", "G2"], "\n".join(log)
+    assert ui.seen == ["Black level"], "\n".join(log)
     assert placed == [session.PLACE]  # asked once, after G2, and the check saw the screen
     assert sim.sent[0].hex() == "f10801f0010102ee"  # nothing is said before the handshake
     names = {n for n, _, _ in op.results}
-    assert {"Cutoff Max (9300K)", "Drive (6500K)", "Cutoff Min (5000K)", "Cont Min (9300K)", "sRGB"} <= names
+    assert {"Darkest glow, 9300K", "White, 6500K", "Dark gray, 5000K", "Dimmest white, 9300K", "sRGB white, 6500K"} <= names
     assert all(t.met(r) for _, t, r in op.results)
 
 
-AGED = {"BCF_R_CRCT": 112, "BCF_G_CRCT": 112, "BCF_B_CRCT": 80, "BCF_G2_CRCT": 119}  # as found on a real P1130
+AGED = {"aging.r": 112, "aging.g": 112, "aging.b": 80, "aging.screen": 119}  # as found on a real P1130
 
 
-def run_wb(tmp_path, tube, seed=1, limit=None, start=None):
-    md = load_model(data_root(), "9358")
+def run_wb(tmp_path, tube, seed=1, limit=None, start=None, recipe=None):
+    md = own.load("P1130")
     mon, display, ui, log = Monitor(Presets(md, start), md.bus), SimDisplay(), Ui(), []
     col = tube(mon, display, seed=seed)
     if limit:
         col.limit = limit
     op = AutoOperator(col, session.HumanOperator(ui, display, colorimeter=col), lambda *a: None, 0, log.append, lambda s: None)
-    res = session.calibrate(md, mon, [Procedure.load(md.procedure_path("cr1_wb"))], op, display, ui, log.append,
+    res = session.calibrate(md, mon, [recipe or md.load_procedure("CR1-1")], op, display, ui, log.append,
                             lambda s: None, tmp_path)
     return ui, res, log
 
@@ -159,12 +160,12 @@ def run_wb(tmp_path, tube, seed=1, limit=None, start=None):
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_aged_tube_is_calibrated_a_little_dimmer(tmp_path, seed):
     ui, res, log = run_wb(tmp_path, AgedTube, seed)
-    assert ui.seen == ["Screen Size", "Warm-Up", "G2"], "\n".join(log)
+    assert ui.seen == ["Black level"], "\n".join(log)
     assert all(t.met(r) for _, t, r in res.adjustments)
     assert len(res.notes) == 1 and res.notes[0].startswith("9300K") and "112" in res.notes[0]
-    levels = {t.Y[0] for n, t, _ in res.adjustments if n == "Drive (9300K)"}
+    levels = {t.Y[0] for n, t, _ in res.adjustments if n == "White, 9300K"}
     assert len(levels) == 1 and 96 < levels.pop() < 106  # the same for each step at 9300K
-    assert {t.Y[0] for n, t, _ in res.adjustments if n == "Drive (6500K)"} == {97}
+    assert {t.Y[0] for n, t, _ in res.adjustments if n == "White, 6500K"} == {97}
 
 
 def test_a_healthy_tube_gets_no_note(tmp_path):
@@ -178,20 +179,20 @@ def test_the_drive_is_never_run_up_against_the_limiter(tmp_path, monkeypatch, li
     written, real = [], Monitor.write
 
     def write(self, h, v, *a, **k):
-        if self.name(h).strip() in ("C_MAX_B_MAX", "C_MAX_B_CENT"):
+        if self.name(h).strip() in ("light.high", "light.low"):
             written.append(v)
         return real(self, h, v, *a, **k)
     monkeypatch.setattr(Monitor, "write", write)
     ui, res, log = run_wb(tmp_path, AgedTube, seed, limit)
     assert res.faults == [], res.faults
-    assert ui.seen == ["Screen Size", "Warm-Up", "G2"], "\n".join(log[-80:])
+    assert ui.seen == ["Black level"], "\n".join(log[-80:])
     healthy = 168  # what it takes without a limiter
     assert max(written) < healthy * 1.25, max(written)
 
 
 def test_a_very_weak_tube_is_left_to_the_person(tmp_path):
     ui, res, _ = run_wb(tmp_path, AgedTube, limit=75)
-    assert "Drive (9300K)" in ui.seen
+    assert "White, 9300K" in ui.seen
 
 
 class DarkTube(Cr1Colorimeter):
@@ -204,17 +205,20 @@ def test_corrections_for_age_do_not_spoil_the_result(tmp_path):
     assert all(c.black.Y < 0.05 for c in res.checks), [str(c) for c in res.checks]
 
 
-def test_the_final_check_catches_what_sony_does(tmp_path, monkeypatch):
-    from easydas.procedure import Runner
-    monkeypatch.setattr(Runner, "_corrections", lambda self, prc: {})  # as in the original
-    _, res, _ = run_wb(tmp_path, Cr1Colorimeter, start=AGED)
+def test_the_final_check_catches_corrections_that_come_back(tmp_path):
+    """The recipe takes the corrections for age out before it measures anything. Do that at the end instead, as Sony's does."""
+    doc = json.loads(files("easydas").joinpath("data", "recipes", "CR1.json").read_text(encoding="utf8"))
+    early = next(s for s in doc["steps"] if "eye" in s)["set"]
+    late = {k: early.pop(k) for k in ("aging.r", "aging.g", "aging.b")}
+    doc["steps"].append({"set": late})
+    _, res, _ = run_wb(tmp_path, Cr1Colorimeter, start=AGED, recipe=Recipe.build(doc, "CR1-1"))
     assert res.faults and any("white has" in f or "black glows" in f for f in res.faults), [str(c) for c in res.checks]
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_black_level_is_set_with_the_colorimeter(tmp_path, seed):
     ui, res, log = run_wb(tmp_path, DarkTube, seed)
-    assert ui.seen == ["Screen Size", "Warm-Up", "G2"], "\n".join(log)  # not asked again
+    assert ui.seen == ["Black level"], "\n".join(log)  # not asked again
     assert any("Doing the colors again" in x for x in log)
     assert res.faults == [], (res.faults, log[-60:])
     white = res.curve.white
@@ -225,27 +229,27 @@ def test_black_level_is_set_with_the_colorimeter(tmp_path, seed):
 
 def test_saved_picture_sizes_survive(tmp_path):
     """All Reset erases them. Pretend that it does, and look at them afterwards."""
-    md = load_model(data_root(), "9358")
-    sim = SimTransport(md.bus)
+    md = own.load("P1130")
+    sim = Cr1(md.bus)
     mon = Monitor(sim, md.bus, allow_writes=True)
-    size = next(h for h, r in md.bus.registers.items() if r.name.strip() == "UMT_H Size")
+    size = next(b for b in md.blocks if b.name == "picture modes").handles[0]
     for row in range(30):
-        mon.write(size, 100 + row, row)
+        mon.write_cell(size, bytes([100 + row] * 4), row)
     real = sim.send
 
     def send(pkt):
         real(pkt)
         hit = sim._match(pkt)
-        if hit and hit[0].id == 4 and hit[1] == 16:  # All Reset
+        if hit and hit[0].name == "do.reset":
             for k in sim.mem:
-                if len(sim.mem[k]) == 12:
-                    sim.mem[k] = b"\xff" * 12
+                if len(sim.mem[k]) == 4:
+                    sim.mem[k] = b"\xff" * 4
     sim.send = send
     display, ui = SimDisplay(), Ui()
     col = Cr1Colorimeter(mon, display)
     mon.allow_writes = False
     op = AutoOperator(col, session.HumanOperator(ui, display, colorimeter=col), lambda *a: None, 0, lambda s: None, lambda s: None)
     log = []
-    session.calibrate(md, mon, [Procedure.load(md.procedure_path("cr1_wb"))], op, display, ui, log.append, lambda s: None, tmp_path)
-    assert [mon.read(size, row) for row in range(30)] == [100 + row for row in range(30)]
+    session.calibrate(md, mon, [md.load_procedure("CR1-1")], op, display, ui, log.append, lambda s: None, tmp_path)
+    assert [mon.read_cell(size, row) for row in range(30)] == [bytes([100 + row] * 4) for row in range(30)]
     assert any("sizes and positions are back" in x for x in log)

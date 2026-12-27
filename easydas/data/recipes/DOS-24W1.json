@@ -1,0 +1,53 @@
+{
+  "family": "DOS-24W1",
+  "whites": {"9300K": [0.283, 0.298], "5000K": [0.346, 0.359]},
+  "rest": {"contrast": 255, "brightness": 79},
+  "variants": {
+    "DOS-24W1-1": {}
+  },
+  "steps": [
+    {"label": "start"},
+    {"set": {"preset": 6, "setting_122": 1, "screen": 180, "contrast": 255, "brightness": 79,
+             "g1.r": 380, "g1.g": 380, "g1.b": 380, "gain.r": 700, "gain.g": 700, "gain.b": 700,
+             "knee.r": 0, "knee.g": 0, "knee.b": 0, "dim.r": 330, "dim.g": 330, "dim.b": 330,
+             "glow.r": 600, "glow.g": 600, "glow.b": 600, "light.limit": 120}},
+    {"eye": ["screen"], "picture": "steps", "see": "darkest_just_visible"},
+    {"eye": ["g1.g"], "picture": "steps", "set": {"g1.r": 0, "g1.b": 0}, "see": "darkest_just_visible"},
+
+    {"each": [
+      {"white": "9300K", "preset": 6, "g1": ["g1.r", "g1.b"], "back": "start"},
+      {"white": "5000K", "preset": 5, "g1": ["g1.g", "g1.b"], "back": "5000K"}
+    ], "steps": [
+      {"only": {"value": "$preset", "is": [5]}, "steps": [
+        {"copy": ["g1.r", "g1.g", "g1.b", "gain.r", "gain.g", "gain.b",
+                  "dim.r", "dim.g", "dim.b", "glow.r", "glow.g", "glow.b", "light.limit"], "from": 6, "to": 5},
+        {"set": {"setting_122": 1, "contrast": 255, "brightness": 79, "knee.r": 0, "knee.g": 0, "knee.b": 0}},
+        {"label": "5000K"}
+      ]},
+      {"turn": "$g1", "name": "dark gray", "picture": "gray:20",
+       "set": {"contrast": 255, "brightness": 79}, "white": "$white", "xy": 0.003},
+      {"only": {"value": "$preset", "is": [6]}, "steps": [
+        {"turn": ["gain.r", "gain.g", "gain.b"], "name": "white", "picture": "white",
+         "xy": 0.003, "light": [95, 1], "again": true}
+      ]},
+      {"only": {"value": "$preset", "is": [5]}, "steps": [
+        {"turn": ["gain.g", "gain.b"], "name": "white", "picture": "white", "xy": 0.003, "again": true}
+      ]},
+      {"turn": ["dim.r", "dim.g", "dim.b"], "name": "dimmest white",
+       "set": {"contrast": 0, "brightness": 79}, "xy": 0.003, "light": [8, 1]},
+      {"turn": ["glow.r", "glow.g", "glow.b"], "name": "darkest glow", "picture": "black",
+       "set": {"contrast": 255, "brightness": 255}, "xy": 0.003, "light": [4, 1]},
+      {"only": {"value": "$preset", "is": [6]}, "steps": [
+        {"turn": ["light.limit"], "name": "brightest white", "picture": "white", "light": [95, 1]}
+      ]},
+      {"set": {"contrast": 255, "brightness": 79}},
+      {"save": ["service", "colors"]},
+      {"check": 0.003, "picture": "white", "back": "$back"},
+      {"look": true, "picture": "steps", "back": "$back"}
+    ]},
+
+    {"eye": ["screen"], "picture": "steps", "see": "darkest_out_second_visible"},
+    {"set": {"setting_122": 0, "preset": 3}},
+    {"save": "service"}
+  ]
+}

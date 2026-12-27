@@ -7,7 +7,7 @@ import tkinter as tk
 
 import pytest
 
-from easydas import autocal, chime, colorimeters, colors, displays, gui, session
+from easydas import autocal, chime, colorimeters, colors, displays, gui, own, session
 from easydas.colorimeters import Reading
 from easydas.datafiles import load_model
 from easydas.ecs import Monitor
@@ -99,16 +99,19 @@ def test_every_page_draws(app):
         assert app.body.winfo_children(), page
 
 
-def test_first_start_asks_for_the_files(app, tmp_path, monkeypatch):
-    from easydas import importer
-    monkeypatch.setattr(importer, "STORE", tmp_path / "none.zip")
+def test_no_files_of_anybody_are_needed(app, tmp_path):
     app.data = None
+    app.model.set("P1130")
+    app.names = None
     app.rescan()
-    assert not app.files_ok() and app.md is None and app.state("files") == "todo"
-    app.go("files")
+    assert app.page == "connect" and app.md.family == "CR1" and "GDM-FW900" in app.names
+    app.model.set("")
+    app.rescan()
+    assert app.md.mdl_name == "P1130"  # by what the monitor says about itself
+    app.go("advanced")
     app.do_import(tmp_path / "data" / "WinDAS")
     pump(app, lambda: idle(app))
-    assert app.banner[0] == "bad" and "no WinDAS folder" in app.banner[1]
+    assert app.banner[0] == "bad" and "no WinDAS folder" in app.banner[1] and app.md
 
 
 def test_never_guesses_a_port(app):
@@ -409,12 +412,9 @@ def test_credits_and_links(app, monkeypatch):
 
 
 def test_the_whole_flow_with_only_a_crt(app, monkeypatch):
-    """Sony's real procedure on a simulated aged tube, from the keyboard, looking only at the CRT."""
-    from easydas import importer
-    if importer.status() is None:
-        pytest.skip("Sony's WinDAS files are not imported")
+    """The recipe for a P1130 on a simulated aged tube, from the keyboard, looking only at the CRT."""
     import test_cr1
-    md = load_model(importer.data_root(), "9358")
+    md = own.load("P1130")
     sim = test_cr1.Presets(md, test_cr1.AGED)
     monkeypatch.setattr(gui, "SerialTransport", lambda p: sim)
     monkeypatch.setattr(colorimeters, "create", lambda d, p: test_cr1.DarkTube(Monitor(sim, md.bus), app.screen))
@@ -425,18 +425,17 @@ def test_the_whole_flow_with_only_a_crt(app, monkeypatch):
     monkeypatch.setattr(session, "place_meter", functools.partial(session.place_meter, **quick))
     monkeypatch.setattr(displays, "current_rect", lambda d: CRT.rect)
     app.data = None
-    app.model.set("9358")
-    app.rescan()
+    app._model_chosen("P1130")
     app.port.set("COM9  cable")
     app.set_warm(gui.WARM_SECONDS)
-    app.calibrate(["cr1_wb"])
+    app.calibrate(["CR1-1"])
     pump(app, lambda: app.asking)
     assert app.screen.visible.kind == "g2help"
     press(app, "Up")  # nothing to adjust yet
     app.asked_at -= 1
     press(app, "Return")
     assert app.screen.visible.kind == "nearblack" and app.asking[0] == "action"
-    g2 = md.bus.by_name("G2").handle
+    g2 = md.role("screen")
     press(app, "Up")
     pump(app, lambda: app.asking)
     assert Monitor(sim, md.bus).read(g2) == 101 and app.screen.visible.kind == "nearblack"
@@ -529,10 +528,114 @@ def test_the_switch_for_assistants(app):
 
 
 @pytest.mark.parametrize("model, name", [
-    ("CPD-G520", "cr1_wb"), ("CPD-G420", "cr1_19wb"), ("GDM-C520", "cr1_wb_c"), ("CPD-E440", "vc_wb_19"),
-    ("GDM-200PS", "17n3_wb_brd"), ("GDM-FW900", "g1w_wb"), ("KLV-17HR1", None)])
+    ("CPD-G520", "CR1-1"), ("CPD-G420", "CR1-2"), ("GDM-C520", "CR1-6"), ("GDM-200PS", "N3-8"), ("GDM-FW900", "G1W-1"), ("gdm-w900", "DOS-24W1-1")])
 def test_every_family_finds_its_white_balance(model, name):
-    from easydas import importer
-    if importer.status() is None:
-        pytest.skip("Sony's WinDAS files are not imported")
-    assert session.white_balance(session.choose_model(importer.data_root(), model, None)) == name
+    assert session.white_balance(session.choose_model(None, model, None)) == name
+
+
+# ---------------------------------------------------------------- adjusting by hand
+class ByHand:
+    """Reads a monitor with knobs, which somebody turns the way the window says."""
+
+    def __init__(self, app, knobs, own):
+        self.app, self.knobs, self.own, self.stage = app, knobs, own, "bright"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *e): ...
+
+    def measure(self):
+        p = self.app.screen.visible
+        if not self.own and p and p.number == 3 and p.color < 3:  # the program looks at the tube's own colors
+            (x, y), peak = self.knobs.TUBE[p.color]
+            return Reading.from_xyY(x, y, peak)
+        if not self.own and p and p.number in (3, 10):
+            return Reading.from_xyY(0.31, 0.33, 100 if p.number == 3 else 0.01)
+        now = self.app.g_now
+        a = now["advice"]
+        if a and now["stage"] == self.stage and not a.good and a.turns:
+            self.knobs.turn(self.stage, a.turns[0])
+        self.stage = now["stage"]
+        return self.knobs.look(self.stage)
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_adjusting_by_hand(app, monkeypatch, own):
+    from test_guide import Knobs
+    knobs = Knobs()
+    monkeypatch.setattr(colorimeters, "create", lambda d, p: ByHand(app, knobs, own))
+    app.go("guide")
+    app.g_source.set("The monitor itself, or another device" if own else CRT.label)
+    app.g_kind.set("Ikegami HTM-1550R, HTM-2050R")
+    app.go("guide")
+    app.do_guide()
+    asked, texts = [], set()
+
+    def follow():
+        if app.asking:
+            asked.append(app.asking[1])
+            app._reply("")
+        elif app.g_now and "g_text" in app.live:
+            texts.add(app.live["g_text"].cget("text"))
+            if app.g_now["settled"]:
+                app._guide_next()
+        return idle(app)
+    pump(app, follow, 60)
+    assert app.g_done["finished"] and set(app.g_done["last"]) == {"bright", "dark"}
+    for r, off in ((app.g_done["last"]["bright"], 0.004), (app.g_done["last"]["dark"], 0.008)):
+        assert abs(r.x - 0.313) < off and abs(r.y - 0.329) < off
+    assert app.opened == [] and "Good" in texts and any("more" in t.lower() for t in texts)
+    assert any("CONTRAST to MANUAL" in t for t in asked) == own
+    assert any("wanted" in w.cget("text").lower() for f in app.body.winfo_children() for c in f.winfo_children()
+               for w in c.winfo_children() if isinstance(w, tk.Label))
+
+
+def test_stopping_by_hand_is_no_error(app, monkeypatch):
+    from test_guide import Knobs
+    monkeypatch.setattr(colorimeters, "create", lambda d, p: ByHand(app, Knobs(), True))
+    app.go("guide")
+    app.g_source.set("The monitor itself, or another device")
+    app.do_guide()
+    pump(app, lambda: app.asking)
+    app._reply("")
+    pump(app, lambda: app.g_now["advice"])
+    app.request_stop()
+    pump(app, lambda: idle(app))
+    app.root.update()
+    assert not app.banner and app.g_done and not app.g_done["finished"]
+
+
+def test_a_known_monitor_in_the_window(app, monkeypatch):
+    from pretend import PretendMonitor, Tube
+    app.data = None
+    app.names = None
+    app._model_chosen("CPD-200SF")
+    assert app.md.needs_person
+    m = PretendMonitor(app.md)
+    monkeypatch.setattr(gui, "SerialTransport", lambda p: m)
+    monkeypatch.setattr(colorimeters, "create", lambda *a: Tube(m, app.screen))
+    monkeypatch.setattr(displays, "set_mode", lambda *a: True)
+    monkeypatch.setattr(displays, "current_rect", lambda d: (0, 0, 640, 480))
+    quick = dict(sleep=lambda s: None)
+    monkeypatch.setattr(gui, "AutoOperator", functools.partial(autocal.AutoOperator, settle=0, **quick))
+    monkeypatch.setattr(session, "calibrate", functools.partial(session.calibrate, **quick))
+    app.port.set("COM9  cable")
+    for page in ("connect", "calibrate", "advanced"):
+        app.go(page)
+        app.root.update()
+    app.do_probe()
+    pump(app, lambda: idle(app))
+    assert app.cable[0] == "good"
+    app.do_white_balance()
+
+    def answer():
+        if app.asking and app.asking[0] == "action":
+            app._reply(("press", app.asking[1].buttons[0]))
+        elif app.asking:
+            app._reply(True if app.asking[0] == "choice" else "")
+        return idle(app)
+    pump(app, answer, 60)
+    assert app.ended == "done", app.logbox.get("1.0", "end")[-1500:]
+    app.root.update()
+    assert not m.greeted and app.page == "finish"

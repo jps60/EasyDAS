@@ -1,0 +1,63 @@
+{
+  "family": "N3P",
+  "rest": {"contrast": 255, "brightness": 80},
+  "whites": {"9300K": [0.283, 0.298], "6500K": [0.313, 0.329], "5000K": [0.346, 0.359]},
+  "variants": {"N3P-1": {}},
+  "steps": [
+    {"each": [
+      {"preset": 3, "from": 0, "white": "9300K", "menu": 93, "bright": [115, 2], "light": [95, 2], "dark_xy": 0.005},
+      {"preset": 2, "from": 3, "white": "6500K", "menu": 65, "bright": [105, 2], "light": [85, 2], "dark_xy": 0.01},
+      {"preset": 1, "from": 2, "white": "5000K", "menu": 50, "bright": [95, 2], "light": [75, 2], "dark_xy": 0.01}
+    ], "steps": [
+      {"label": "$white"},
+      {"only": {"value": "$preset", "is": [3]}, "steps": [
+        {"set": {"preset": 3}},
+        {"do": "reset"},
+        {"set": {"mode": 0, "brightness": 80, "contrast": 255, "light.dim": 50, "light.low": 150, "light.high": 50,
+                 "gain.r.dim": 200, "gain.r.full": 200, "gain.g.dim": 200, "gain.g.full": 200, "gain.b.dim": 200, "gain.b.full": 200,
+                 "lift.low": 120, "lift.high": 185, "bias.r.low": 95, "bias.r.high": 130, "bias.g.low": 95, "bias.g.high": 130,
+                 "bias.b.low": 95, "bias.b.high": 130, "screen": 85, "limit.normal": 250, "limit.stop": 255,
+                 "bias_floor": 50, "bias_ceiling": 255}},
+        {"save": "colors"},
+        {"eye": ["screen"], "picture": "steps", "see": "darkest_just_visible"},
+        {"eye": ["bias.g.low"], "picture": "steps+green", "set": {"brightness": 42}, "see": "darkest_just_visible"}
+      ]},
+      {"only": {"value": "$preset", "is": [2, 1]}, "steps": [
+        {"copy": ["gain.r.dim", "gain.g.dim", "gain.b.dim", "gain.r.full", "gain.g.full", "gain.b.full",
+                  "lift.low", "lift.high", "bias.r.low", "bias.r.high", "bias.g.low", "bias.g.high", "bias.b.low", "bias.b.high",
+                  "light.dim", "light.low", "light.high", "menu_temp.high", "menu_temp.low"], "from": "$from", "to": "$preset"},
+        {"save": "colors"}
+      ]},
+      {"turn": ["bias.r.high", "bias.g.high", "bias.b.high"], "name": "darkest glow", "picture": "black",
+       "set": {"contrast": 255, "brightness": 255}, "white": "$white", "xy": 0.01, "light": [5.5, 0.5]},
+      {"turn": ["gain.g.full", "gain.b.full", "light.high"], "name": "brightest white", "picture": "white",
+       "xy": 0.005, "light": "$bright", "power": "light.high"},
+      {"set": {"gain.g.dim": "{gain.g.full}", "gain.b.dim": "{gain.b.full}"}},
+      {"turn": ["bias.r.low", "bias.b.low"], "name": "dark gray", "picture": "gray30", "set": {"brightness": 80}, "xy": "$dark_xy"},
+      {"turn": ["gain.g.full", "gain.b.full", "light.low"], "name": "white", "picture": "white",
+       "xy": 0.005, "light": "$light", "power": "light.low", "again": true},
+      {"turn": ["gain.g.dim", "gain.b.dim", "light.dim"], "name": "dimmest white", "set": {"contrast": 0},
+       "xy": 0.005, "light": [10, 1], "power": "light.dim"},
+      {"set": {"menu_temp.high": "$menu", "menu_temp.low": 0}},
+      {"save": "colors"},
+      {"only": {"value": "$preset", "is": [3]}, "steps": [
+        {"set": {"contrast": 255, "brightness": 255}},
+        {"steady": true, "picture": "white"},
+        {"set": {"limit.normal": "{beam} + 25", "limit.stop": "{beam} + 50"}},
+        {"save": "service"}
+      ]},
+      {"check": 0.008, "set": {"contrast": 255, "brightness": 80}, "back": "$white"},
+      {"look": true, "picture": "steps", "back": "$white"},
+      {"set": {"brightness": 80}}
+    ]},
+    {"each": [{"p": 1}, {"p": 2}, {"p": 3}], "steps": [
+      {"set": {"preset": "$p"}},
+      {"note": {"most": "max({most},{gain.r.dim},{gain.g.dim},{gain.b.dim},{gain.r.full},{gain.g.full},{gain.b.full})",
+                "brightest": "max({brightest},{bias.r.low},{bias.r.high},{bias.g.low},{bias.g.high},{bias.b.low},{bias.b.high})"}}
+    ]},
+    {"set": {"contrast": 255, "brightness": 80, "mode": 3, "gain_floor": 50, "bias_floor": 50,
+             "gain_ceiling": "min(255, {most} + 10)", "bias_ceiling": "min(255, {brightest} + 10)"}},
+    {"save": "service"},
+    {"do": "reset"}
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "family": "DOS-N2H",
+  "whites": {
+    "9300K": [0.283, 0.298], "7200K": [0.303, 0.319], "6500K": [0.313, 0.329], "5000K": [0.346, 0.359]
+  },
+  "rest": {"contrast": 127, "brightness": 22},
+  "values": {
+    "screen": 75, "glow": [4, 1], "dim": [8, 1],
+    "mid_white": "6500K", "warm_white": "5000K",
+    "warm_bright": [83, 2], "warm_low": [75, 1]
+  },
+  "variants": {
+    "DOS-N2H-1": {},
+    "DOS-N2H-2": {"values": {
+      "screen": 150, "dim": [10, 1], "mid_white": "7200K", "warm_white": "6500K",
+      "warm_bright": [98, 2], "warm_low": [85, 1]
+    }},
+    "DOS-N2H-3": {"values": {"screen": 150}}
+  },
+  "steps": [
+    {"label": "start"},
+    {"set": {"setting_137": 255, "preset_count": 3, "preset": 3, "setting_39": 0, "setting_121": 3, "screen": "$screen",
+             "contrast": 127, "brightness": 22, "gain.r": 120, "gain.g": 100, "gain.b": 100,
+             "cut.r": 30, "cut.g": 30, "cut.b": 30, "cut_slope.r": 50, "cut_slope.g": 50, "cut_slope.b": 50,
+             "bias.r.low": 60, "bias.r.high": 100, "bias.g.low": 45, "bias.g.high": 100,
+             "bias.b.low": 45, "bias.b.high": 100, "light.dim": 20, "light.low": 110, "light.high": 80}},
+    {"eye": ["screen"], "picture": "steps", "see": "darkest_out_second_visible"},
+    {"eye": ["bias.g.low"], "picture": "steps+green", "set": {"bias.r.low": 0, "bias.b.low": 0},
+     "see": "darkest_out_second_visible"},
+    {"set": {"bias.r.low": 60, "bias.b.low": 45}},
+
+    {"each": [
+      {"white": "9300K", "preset": 3, "from": 3, "bright": [115, 2], "low": [100, 1], "x_tol": 0.01, "back": "start"},
+      {"white": "$mid_white", "preset": 2, "from": 3, "bright": [98, 2], "low": [85, 1], "x_tol": 0.01,
+       "back": "$mid_white"},
+      {"white": "$warm_white", "preset": 1, "from": 2, "bright": "$warm_bright", "low": "$warm_low", "x_tol": 0.008,
+       "back": "$warm_white"}
+    ], "steps": [
+      {"label": "$white"},
+      {"only": {"value": "$preset", "is": [2, 1]}, "steps": [
+        {"copy": ["gain.g", "gain.b", "bias.r.low", "bias.r.high", "bias.g.low", "bias.g.high",
+                  "bias.b.low", "bias.b.high", "light.dim", "light.low", "light.high"], "from": "$from", "to": "$preset"},
+        {"set": {"setting_39": 0, "setting_121": "$preset", "contrast": 127, "brightness": 22, "gain.r": 120,
+                 "cut.r": 30, "cut.g": 30, "cut.b": 30, "cut_slope.r": 50, "cut_slope.g": 50, "cut_slope.b": 50}}
+      ]},
+      {"turn": ["bias.r.high", "bias.g.high", "bias.b.high"], "name": "darkest glow", "picture": "black",
+       "set": {"contrast": 0, "brightness": 63}, "white": "$white", "xy": 0.01, "light": "$glow"},
+      {"turn": ["gain.g", "gain.b", "light.high"], "name": "brightest white", "picture": "white",
+       "set": {"contrast": 127}, "xy": 0.01, "light": "$bright", "power": "light.high"},
+      {"turn": ["bias.r.low", "bias.b.low"], "name": "dark gray", "picture": "gray30",
+       "set": {"brightness": 22}, "xy": 0.01},
+      {"turn": ["gain.g", "gain.b", "light.low"], "name": "white", "picture": "white",
+       "x": "$x_tol", "y": 0.008, "light": "$low", "power": "light.low", "again": true},
+      {"turn": ["light.dim"], "name": "dimmest white", "set": {"contrast": 0}, "light": "$dim"},
+      {"set": {"contrast": 127}},
+      {"save": ["service", "colors"]},
+      {"look": true, "picture": "white", "move": ["contrast"], "back": "$back"},
+      {"look": true, "picture": "steps", "back": "$back"}
+    ]},
+
+    {"eye": ["screen"], "picture": "steps", "set": {"preset": 3}, "white": "9300K", "see": "darkest_out_second_visible"},
+    {"note": {"hi": "max({gain.r}, {gain.g}, {gain.b})", "lo": "min(20, {gain.r}, {gain.g}, {gain.b})"}},
+    {"set": {"preset": 2}},
+    {"note": {"hi": "max({hi}, {gain.r}, {gain.g}, {gain.b})", "lo": "min({lo}, {gain.r}, {gain.g}, {gain.b})"}},
+    {"set": {"preset": 1}},
+    {"set": {"gain_ceiling": "max({hi}, {gain.r}, {gain.g}, {gain.b})", "gain_floor": "min({lo}, {gain.r}, {gain.g}, {gain.b})",
+             "preset": 3, "setting_137": 190}},
+    {"save": "service"}
+  ]
+}

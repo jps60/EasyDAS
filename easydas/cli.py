@@ -3,15 +3,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-from . import EasyDasError, __version__, backup, colorimeters, colors, curve, displays, session
+from . import EasyDasError, __version__, backup, colorimeters, colors, curve, displays, own, session
 from .autocal import AutoOperator
-from .ecs import Monitor, SerialTransport, connect
-from .importer import data_root, import_from, status
+from .ecs import Monitor, SerialTransport, connect, exit_service
+from .importer import import_from, status
 from .patterns import KINDS, Pattern, PatternWindow
 from .procedure import Procedure
 
@@ -60,7 +61,7 @@ def _attached_crt(a=None):
                 raise SystemExit(f"--monitor {want} fits {len(hits)} of these:\n  " + "\n  ".join(d.label for d in all_))
             crt = hits[0]
         else:
-            crt = displays.find_crt(all_, "", session.model_names(data_root(getattr(a, "data", None))))
+            crt = displays.find_crt(all_, "", session.model_names(getattr(a, "data", None)))
         curve.use(crt)
         return crt
     except EasyDasError:
@@ -68,7 +69,7 @@ def _attached_crt(a=None):
 
 
 def _model(a, crt=None):
-    md = session.choose_model(data_root(a.data), a.model, crt or _attached_crt(a))
+    md = session.choose_model(a.data, a.model, crt or _attached_crt(a))
     print(f"Model data: {md.mdl_name}, chassis {md.chassis.name}"
           + (f", UNVERIFIED files from {a.data}" if a.data else ""))
     return md
@@ -110,7 +111,7 @@ def cmd_info(a):
     print(f"CRT to calibrate: {crt.model if crt else 'not recognised, or more than one: use --monitor'}")
     if crt and session.covers_everything(all_):
         print("  It is the only screen in use. Extending the desktop to a second one makes calibrating easier.")
-    print(f"WinDAS files: {status() or 'not imported'}")
+    print(f"WinDAS files (optional): {status() or 'none'}")
     print("Serial ports:")
     for p, desc in session.list_ports():
         print(f"  {p}  {desc}")
@@ -165,7 +166,7 @@ def cmd_backup(a):
     md, t = _model(a), _transport(a)
     path = Path(a.output) if a.output else backup.new_path(md.chassis.name)
     try:
-        mon = Monitor(t, md.bus)
+        mon = md.open(t)
         connect(mon, md.chassis)
         failed = backup.save_registers(mon, md, path, progress=_bar)
     finally:
@@ -180,10 +181,11 @@ def cmd_restore(a):
     try:
         if not a.yes and not ConsoleUi().confirm(f"Write the settings in {a.file} to the monitor?"):
             return
-        mon = Monitor(t, md.bus, True)
+        mon = md.open(t, True)
         connect(mon, md.chassis)
         with session.mode_of(Path(a.file), print, time.sleep):
             r = backup.restore_registers(mon, md, Path(a.file), a.save)
+        exit_service(mon, md.chassis)
     finally:
         t.close()
     if not a.save and r.changed:
@@ -194,11 +196,19 @@ def cmd_procedures(a):
     md = _model(a)
     for name in md.model.procedures + md.model.touch_up:
         try:
-            p = Procedure.load(md.procedure_path(name))
+            p = md.load_procedure(name)
             bad = p.check(md)
             print(f"  {name:<14} {p.title}" + (f"\n       cannot run: {bad[0]}" if bad else ""))
         except EasyDasError as e:
             print(f"  {name:<14} {e}")
+
+
+def cmd_models(a):
+    found = {}
+    for name in sorted(own.table("models"), key=str.lower):
+        found.setdefault(own.table("models")[name][0].rsplit("-", 1)[0], []).append(name)
+    for family in sorted(found):
+        print(f"{family}\n  " + ", ".join(found[family]))
 
 
 def cmd_show(a):
@@ -206,8 +216,12 @@ def cmd_show(a):
     from .autocal import parse_target
 
     md = _model(a)
-    p = Procedure.load(md.procedure_path(a.name))
+    p = md.load_procedure(a.name)
     print(f"{p.name}: {p.title}")
+    if isinstance(md, own.OwnModel):
+        for s in p.steps:
+            print(f"{s.index:4} {s.name}: {', '.join(re.sub(r'[$][{]ref[}]', 'REF', re.sub(r'[$][{]other.[}]', 'OTHER', r)) for r in s.roles)}")
+        return
     for s in p.steps[:-1]:
         lines = [ln for m in s.messages for ln in md.messages.lines(m)] if s.op in (1, 2, 25, 27, 29) else []
         regs = [md.bus.registers[r].name if r in md.bus.registers else f"{r:04X}?" for r in s.adjust_regs]
@@ -237,11 +251,15 @@ def cmd_calibrate(a):
     md, ui = _model(a, crt), ConsoleUi()
     names = a.procedure or [session.white_balance(md)]
     if names == [None]:
-        raise EasyDasError(f"There is no white balance procedure for {md.model.name}")
-    procs = [Procedure.load(md.procedure_path(n)) for n in names]
+        raise EasyDasError(f"There is no white balance procedure for {md.mdl_name}")
+    procs = [md.load_procedure(n) for n in names]
     print("Whatever a colorimeter cannot judge is left to you. `easydas show` lists those steps.")
     print(f"This will write to the service memory of the {crt.model} on {a.port}, running: "
           + ", ".join(f"{p.name} ({p.title})" for p in procs))
+    if other := session.says_otherwise(md, crt):
+        print(f"WARNING: {other}")
+        if a.yes:
+            raise EasyDasError("Leave --model out, or run it without --yes")
     if not a.yes and not ui.confirm("Start?"):
         return
     if a.unattended:
@@ -263,7 +281,7 @@ def cmd_calibrate(a):
         with colors.neutral(crt.device) as hold, _colorimeter(a, prompt) as col:
             guard = session.color_guard(hold, ui)
             guard()
-            mon = Monitor(t, md.bus)
+            mon = md.open(t)
             human = session.HumanOperator(ui, window, covers, col)
             op = AutoOperator(col, human, session.signal_changer(crt.device, window, human, print))
             op.place = lambda: session.place_meter(prompt, window, col)
@@ -362,7 +380,7 @@ def build_parser() -> argparse.ArgumentParser:
         c.set_defaults(func=func)
         if "data" in groups:
             c.add_argument("--data", help="use this WinDAS folder as it is, without verifying it")
-            c.add_argument("--model", help="model or .mdl name. Default: the attached CRT")
+            c.add_argument("--model", help="model, as on the label at the back. Default: the attached CRT")
             c.add_argument("--monitor", help="if there are several CRTs: a part of its name as shown by info")
         if "port" in groups:
             c.add_argument("--port", help="serial port of the service cable, or auto to look for the monitor on every port")
@@ -373,8 +391,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("gui", cmd_gui, "open the window (default)", "data", "port", "col")
     add("info", cmd_info, "list monitors, serial ports and colorimeters")
-    c = add("import", cmd_import, "take the chassis data from your own copy of Sony's WinDAS")
-    c.add_argument("source", help="the WinDAS folder, or a .zip that contains it")
+    c = add("import", cmd_import, "add Sony's procedures for geometry, focus and so on, from your own copy of WinDAS. Not needed for white balance")
+    c.add_argument("source", help="the folder, or a .zip that contains it")
     add("demo", cmd_demo, "calibrate a simulated monitor")
     c = add("measure", cmd_measure, "take readings with the colorimeter", "col")
     c.add_argument("-n", "--count", type=int, default=1)
@@ -392,6 +410,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("file")
     c.add_argument("--save", action="store_true", help="also save permanently in the monitor")
     c.add_argument("--yes", action="store_true")
+    add("models", cmd_models, "list the models that EasyDAS knows, by chassis")
     add("procedures", cmd_procedures, "list the model's procedures", "data")
     c = add("show", cmd_show, "print a procedure and which steps are automatic", "data")
     c.add_argument("name")
@@ -403,7 +422,7 @@ def build_parser() -> argparse.ArgumentParser:
     c = add("curve", cmd_curve, "the video card's curve that belongs to the calibration")
     c.add_argument("what", nargs="?", default="status", choices=["status", "on", "off", "watch"])
     c = add("calibrate", cmd_calibrate, "back up, then run procedures", "data", "port", "col")
-    c.add_argument("procedure", nargs="*", help="for example cr1_wb. Default: the model's white balance")
+    c.add_argument("procedure", nargs="*", help="for example CR1-1. Default: the model's white balance")
     c.add_argument("--g2", type=int, choices=range(40, 221), metavar="40..220", help="with --unattended: start from this black "
                    "level instead of searching for it")
     c.add_argument("--unattended", action="store_true", help="the colorimeter is on the screen already: ask nothing, and put "

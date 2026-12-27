@@ -1,0 +1,76 @@
+{
+  "family": "CRV",
+  "rest": {"contrast": 217, "brightness": 128},
+  "whites": {"9300K": [0.283, 0.298], "6500K": [0.313, 0.329], "5000K": [0.346, 0.359]},
+  "values": {
+    "cool": [140, 2], "neutral": [121, 2], "warm": [107, 2], "normal_limit": [112, 2], "warm_limit": [87, 2], "set_scan_limits": false
+  },
+  "variants": {
+    "CRV-1": {},
+    "CRV-2": {"values": {"cool": [143, 2], "neutral": [124, 2], "warm": [110, 2]}},
+    "CRV-3": {"values": {"cool": [143, 2], "neutral": [124, 2], "warm": [110, 2], "set_scan_limits": true}}
+  },
+  "steps": [
+    {"only": {"value": "$set_scan_limits", "is": [true]}, "steps": [
+      {"set": {"width_max": 150, "line_rate_max": 111}}
+    ]},
+    {"do": "reset"},
+    {"set": {"picture_mode": 0, "mode": 0, "preset": 2, "screen": 140, "gain_ceiling": 255, "gain_floor": 50,
+             "lift.low": 115, "lift.high": 165, "gain.r": 220, "gain.g": 200, "gain.b": 200,
+             "bias.r.low": 100, "bias.r.high": 100, "bias.g.low": 100,
+             "bias.g.high": 100, "bias.b.low": 100, "bias.b.high": 100,
+             "light.dim": 40, "light.low": 150, "light.high": 100, "contrast": 255, "brightness": 128}},
+    {"save": "colors"},
+    {"eye": ["screen"], "picture": "steps", "see": "darkest_out_second_visible", "set": {"aging.screen": 128, "brightness": 108}},
+    {"save": "service"},
+
+    {"each": [
+      {"preset": 2, "from": 2, "white": "9300K", "light": "$cool"},
+      {"preset": 1, "from": 2, "white": "6500K", "light": "$neutral"},
+      {"preset": 0, "from": 1, "white": "5000K", "light": "$warm"}
+    ], "steps": [
+      {"only": {"value": "$preset", "is": [1, 0]}, "steps": [
+        {"copy": ["gain.r", "gain.g", "gain.b", "bias.r.low", "bias.r.high", "bias.g.low", "bias.g.high", "bias.b.low", "bias.b.high",
+                  "light.dim", "light.low", "light.high"], "from": "$from", "to": "$preset"},
+        {"save": "colors"}
+      ]},
+      {"turn": ["bias.r.high", "bias.g.high", "bias.b.high"], "name": "darkest glow", "picture": "black",
+       "set": {"contrast": 255, "brightness": 255}, "white": "$white", "xy": 0.01, "light": [6.5, 1]},
+      {"only": {"value": "$preset", "is": [2]}, "steps": [
+        {"reference": {"of": "bias.{}.high", "pick": "lowest"}}
+      ]},
+      {"set": {"bias.$ref.low": "100 + ({bias.$ref.high} - 100) * 10 / 137"}},
+      {"turn": ["gain.g", "gain.b", "light.high"], "name": "brightest white", "picture": "half",
+       "xy": 0.005, "light": "$light", "power": "light.high"},
+      {"turn": ["bias.$other1.low", "bias.$other2.low"], "name": "dark gray", "picture": "gray30",
+       "set": {"brightness": 128}, "xy": 0.01},
+      {"turn": ["gain.g", "gain.b", "light.low"], "name": "white", "picture": "half",
+       "xy": 0.005, "light": "$light", "power": "light.low", "again": true},
+      {"turn": ["light.dim"], "name": "dimmest white", "picture": "white", "set": {"contrast": 0}, "light": [11, 1]},
+      {"save": "colors"},
+      {"only": {"value": "$preset", "is": [2]}, "steps": [
+        {"turn": ["contrast"], "name": "contrast", "set": {"contrast": 217}, "light": "$normal_limit"},
+        {"set": {"limit.normal": "{beam}", "limit.stop": "{beam} + 50"}},
+        {"save": "service"}
+      ]},
+      {"only": {"value": "$preset", "is": [0]}, "steps": [
+        {"turn": ["contrast"], "name": "contrast", "set": {"contrast": 217}, "light": "$warm_limit"},
+        {"set": {"limit.warm": "{beam}"}},
+        {"save": "service"}
+      ]}
+    ]},
+    {"each": [{"preset": 0}, {"preset": 1}, {"preset": 2}], "steps": [
+      {"set": {"preset": "$preset"}},
+      {"note": {"most": "max({most}, {gain.r}, {gain.g}, {gain.b})"}}
+    ]},
+    {"set": {"gain_ceiling": "{most}"}},
+    {"save": ["service", "colors"]},
+    {"turn": ["srgb.contrast"], "name": "sRGB white", "picture": "white", "white": "6500K", "set": {"mode": 3}, "light": [82, 2]},
+    {"save": "service"},
+    {"set": {"mode": 0, "contrast": 217, "brightness": 128}},
+    {"only": {"value": "$set_scan_limits", "is": [true]}, "steps": [
+      {"set": {"width_max": 172, "line_rate_max": 97}}
+    ]},
+    {"save": "service"}
+  ]
+}

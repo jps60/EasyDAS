@@ -1,7 +1,7 @@
 """Backups of everything a monitor stores, and restoring them.
 
 Two kinds:
-  * save_registers: every stored register by name. Needs the WinDAS data files. Can be restored.
+  * save_registers: every stored register by name. Can be restored.
   * raw_dump: every readable address of a CR1 chassis. Needs no data files. For safe keeping only.
 """
 from __future__ import annotations
@@ -48,7 +48,14 @@ def _cells(mon: Monitor, md: ModelData) -> list[tuple[int, int | None, list[tupl
     out: dict[tuple, tuple] = {}
     for b, h, row, flag in _entries(md):
         out.setdefault(mon.cell_key(h, row), (h, row, [], b.post_reg))[2].append((h, flag))
-    return list(out.values())
+
+    def widest(h, members):
+        """Where a row is written byte by byte, a two-byte value can share its first byte with a small one: go by the wide one."""
+        r = mon.reg(h)
+        if md.bus.commands[r.write_cmd].mode or md.bus.commands[r.read_cmd].mode != 1:
+            return h
+        return next((m for m, _ in members if md.bus.groups[mon.reg(m).group].is_16bit), h)
+    return [(widest(h, members), row, members, post) for h, row, members, post in out.values()]
 
 
 def _label(mon: Monitor, h: int, row: int | None) -> str:
@@ -75,8 +82,8 @@ def save_registers(mon: Monitor, md: ModelData, path: Path, note: str = "",
         saved.append({"reg": f"{h:04X}", "row": row, "data": data.hex(),
                       "values": {f"{m:04X} {mon.name(m).strip()}": mon.decode_cell(m, data) for m, _ in members}})
     _write(path, {"format": "windas-registers-2", "model": md.mdl_name, "chassis": md.chassis.name,
-                  "note": note, "saved": time.strftime("%Y-%m-%d %H:%M:%S"), "curve": curve.active(), "mode": curve.video_mode(),
-                  "cells": saved})
+                  "by": type(md).__name__, "note": note, "saved": time.strftime("%Y-%m-%d %H:%M:%S"), "curve": curve.active(), "mode": curve.video_mode(),
+                  "cells": saved, "missing": failed})
     return failed
 
 
@@ -93,7 +100,18 @@ def _wanted(mon: Monitor, md: ModelData, path: Path) -> tuple[dict[tuple, bytes]
     if doc["chassis"] != md.chassis.name:
         raise EasyDasError(f"This backup is from a {doc['chassis']} chassis, not {md.chassis.name}")
     if doc["format"] == "windas-registers-2":
-        return {mon.cell_key(int(c["reg"], 16), c["row"]): bytes.fromhex(c["data"]) for c in doc["cells"]}, True
+        turn = getattr(md, "from_beta", None) if doc.get("by") != "OwnModel" else None
+        if doc.get("by") == "OwnModel" and not hasattr(md, "from_beta"):
+            raise EasyDasError(f"{path} was made with EasyDAS's own data. Restore it without --data")
+        out = {}
+        for c in doc["cells"]:
+            h = int(c["reg"], 16)
+            h = turn(h) if turn else h
+            if h is None or h not in md.bus.registers:
+                raise EasyDasError(f"This backup is from an early version of EasyDAS, and this program cannot place its entry {c['reg']}. "
+                                   "Import the WinDAS files under Advanced, then restore it")
+            out[mon.cell_key(h, c["row"])] = bytes.fromhex(c["data"])
+        return out, True
     return {(int(v["reg"], 16), v["row"]): v["value"] for v in doc["values"]}, False
 
 
@@ -102,11 +120,14 @@ class Restored:
     changed: int  # settings (or groups of settings) that had to be written
     left: list[str]  # what still differs from the backup
     saved: bool
+    missing: int = 0  # settings that the backup does not have
 
     def __str__(self):
         text = f"{self.changed} settings were put back" if self.changed else "Nothing had changed"
         if self.left:
             text += f". {len(self.left)} still differ: {', '.join(self.left[:6])}" + ("..." if len(self.left) > 6 else "")
+        if self.missing:
+            text += f". {self.missing} could not be read when the backup was made, so nothing is known about them"
         return text
 
 
@@ -131,7 +152,7 @@ def restore_registers(mon: Monitor, md: ModelData, path: Path, save: bool = Fals
             have = mon.read_cell(h, row)
             if whole:
                 want = old.get(key)
-                if want is None or want == have:
+                if want is None or mon.part(h, want) == mon.part(h, have):
                     continue
                 differ = [m for m, _ in members if mon.decode_cell(m, want) != mon.decode_cell(m, have)] or [h]
                 mon.write_cell(h, want, row)
@@ -168,7 +189,7 @@ def restore_registers(mon: Monitor, md: ModelData, path: Path, save: bool = Fals
         if go("check"):
             keep()
     left = _differences(mon, md, cells, old, whole, progress)
-    out = Restored(len(changed), left, save)
+    out = Restored(len(changed), left, save, len(json.loads(Path(path).read_text(encoding="utf-8")).get("missing", ())))
     log(str(out) + (". Saved permanently" if save else ". Not saved permanently"))
     return out
 
@@ -176,9 +197,9 @@ def restore_registers(mon: Monitor, md: ModelData, path: Path, save: bool = Fals
 def restore_picture_modes(mon: Monitor, md: ModelData, path: Path, log=print, sleep=time.sleep) -> int:
     """Put back the person's saved sizes and positions, which Sony's "All Reset" erases, and nothing else."""
     old, whole = _wanted(mon, md, path)
-    modes = {b.name: b for b in md.blocks if b.name.strip().upper() in ("UMT", "TDT")}
-    ours = {h for b in modes.values() for h in b.handles}
-    extra = {"NEXT_U_MODE"}  # how many of them there are
+    modes = [b for b in md.blocks if b.name.strip().upper() in ("UMT", "TDT", "PICTURE MODES", "TIMINGS")]
+    ours = {h for b in modes for h in b.handles}
+    extra = {"NEXT_U_MODE", "mode_count"}  # how many of them there are
     if not whole or not modes:
         return 0
     count = 0
@@ -186,14 +207,14 @@ def restore_picture_modes(mon: Monitor, md: ModelData, path: Path, log=print, sl
         if not (any(m in ours for m, _ in members) or any(mon.name(m).strip() in extra for m, _ in members)):
             continue
         want = old.get(mon.cell_key(h, row))
-        if want is not None and mon.read_cell(h, row) != want:
+        if want is not None and mon.part(h, mon.read_cell(h, row)) != mon.part(h, want):
             mon.write_cell(h, want, row)
             count += 1
     if count:
         service = md.chassis.item("service_save")
         mon.command(service)
         sleep(1)
-        for reg in {b.post_reg for b in modes.values()} - {0, service}:
+        for reg in {b.post_reg for b in modes} - {0, service}:
             mon.command(reg)
             sleep(1)
         log(f"Your saved picture sizes and positions are back ({count} entries)")
@@ -205,7 +226,7 @@ def _differences(mon, md, cells, old, whole, progress) -> list[str]:
     for i, (h, row, members, _) in enumerate(cells):
         progress("check", i, len(cells))
         have, want = mon.read_cell(h, row), old.get(mon.cell_key(h, row)) if whole else None
-        if whole and want is not None and want != have:
+        if whole and want is not None and mon.part(h, want) != mon.part(h, have):
             left += [_label(mon, m, row) for m, _ in members if mon.decode_cell(m, want) != mon.decode_cell(m, have)] or [
                 _label(mon, h, row) + " (unnamed bits)"]
         elif not whole:

@@ -15,8 +15,7 @@ START
        xattr -dr com.apple.quarantine /Applications/EasyDAS.app
   3. Turn off Night Shift, True Tone and HDR for the CRT.
 
-You also need your own copy of Sony's WinDAS 11.690.126, a colorimeter and
-a USB to TTL serial adapter.
+You also need a colorimeter and a USB to TTL serial adapter.
 
 Instructions:         https://github.com/jps60/EasyDAS
 Tell how it went:     https://github.com/jps60/EasyDAS/issues

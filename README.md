@@ -6,6 +6,9 @@ Service calibration for Sony-chassis CRT monitors, driven by a colorimeter.
 
 ## ⬇ Download
 
+> **These downloads are still beta 2, which needs your own copy of Sony's WinDAS.** This page already describes the next version, which
+> brings its own data. Until it is released, you can only get it by running it from the source.
+
 | | | |
 |---|---|---|
 | **[Windows](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS.zip)** | Windows 10 or 11 | used on a real CRT, on Windows 10 |
@@ -15,19 +18,21 @@ Service calibration for Sony-chassis CRT monitors, driven by a colorimeter.
 
 Unpack it, and read READ ME FIRST. For the last three, see also [Linux and macOS](docs/linux-and-mac.md).
 
-It runs the adjustment procedures that shipped with Sony's original WinDAS (2002). Where a step says
-"adjust these registers until x, y and Y read this", it does that itself: it shows the pattern, measures,
-moves the registers and repeats until the target is met.
+It does the white balance that a service center did with Sony's WinDAS, and nothing else is needed for it: the data for about
+390 models is inside. It shows a pattern, measures, moves the monitor's registers and repeats until the target is met.
 
 ![The Finish page: white, brightness and black of each preset, and how closely the grays follow sRGB](assets/finished.png)
 
 *The readings in these pictures are from a real run on an HP P1130.*
 
-Protocol and file formats come from [WinDAS-Decomp](https://github.com/Shank-Mods/WinDAS-Decomp).
+The protocol was worked out by [WinDAS-Decomp](https://github.com/Shank-Mods/WinDAS-Decomp) and
+[SonyDAS-Decomp](https://github.com/Shank-Mods/SonyDAS-Decomp). EasyDAS contains no files, texts or program code of Sony's:
+[where its data comes from](docs/own-data.md).
 
-> **This is a beta.** It has been run from start to end on one monitor, an HP P1130 (CR1 chassis). The other models use their
-> own Sony procedures, which load and pass all checks, but nobody has run them with this program yet. It makes a full backup
-> first and offers to put it back if anything goes wrong, but wrong values can still leave a monitor badly misadjusted.
+> **This is a beta.** Beta 2 was run from start to end on one monitor, an HP P1130 (CR1 chassis), with Sony's files. Since then the
+> program has its own data and recipes. Those were compared with Sony's for every model and run on simulated monitors. On the real P1130, reading, backup and
+> restore were tried with them, but **no calibration yet**. It makes a full backup first and offers to put it back if anything goes wrong, but wrong values can still leave
+> a monitor badly misadjusted.
 > Use it at your own risk, keep the backups, and please [report how it went](../../issues).
 
 > **Danger:** a CRT holds lethal voltage inside, also when it is unplugged. On some models the service connector can only be
@@ -36,8 +41,6 @@ Protocol and file formats come from [WinDAS-Decomp](https://github.com/Shank-Mod
 ## What you need
 
 - Windows, macOS or Linux. The Windows version is the one that was tested. ArgyllCMS's `spotread` is inside.
-- Your own copy of Sony's WinDAS, as a folder or a .zip (release 11.690.126, see [which WinDAS works](docs/windas-versions.md)).
-  The chassis data and procedures come from it. It is not included, because it belongs to Sony. It is never run.
 - A USB to TTL serial adapter wired to the monitor's 4-pin service connector: TXD to RXD, RXD to TXD, GND to GND.
   Leave 5V unconnected. Never use an RS-232 (9-pin) cable. An Arduino Uno, Nano or Mega works too: tie RESET to GND
   and connect pin 0 to RXD and pin 1 to TXD.
@@ -48,6 +51,8 @@ Protocol and file formats come from [WinDAS-Decomp](https://github.com/Shank-Mod
 [release page](../../releases/latest), then choose "More info", "Run anyway". Or build it with `tools\build_exe.ps1` (needs Python 3.12), or
 run it from source: `python -m pip install -e .`,
 then `python -m easydas` in place of `easydas`.
+
+To [adjust by hand](#any-other-crt-by-hand) you need only the colorimeter.
 
 ## Use
 
@@ -60,20 +65,20 @@ then `python -m easydas` in place of `easydas`.
 The same things from the command line:
 
 ```
-easydas import WINDAS.zip             take the chassis data from your copy of WinDAS (once)
 easydas info                          monitors, ports and colorimeters
 easydas demo                          calibrate a simulated monitor
 easydas measure                       one colorimeter reading
 easydas probe --port COM5             see if the monitor answers
 easydas dump                          save all monitor memory
 easydas procedures                    what can be run
-easydas show cr1_wb                   the steps, and which are automatic
+easydas show CR1-1                    the steps, and what each one adjusts
 easydas calibrate                     the model's white balance, or name a procedure
 easydas calibrate --unattended        the same without questions: the colorimeter is on the screen already
 easydas restore BACKUP.json
 ```
 
-Every command that talks to the monitor takes `--port`. Without it, the only port is used; if there are several you
+The model is recognised from what the monitor tells the PC, if its name is enough. Otherwise choose it on the Connect page, or with
+`--model GDM-FW900`. Every command that talks to the monitor takes `--port`. Without it, the only port is used; if there are several you
 have to choose. With several CRTs, `--monitor` tells which one. `--port auto` looks for the monitor by sending a few bytes to every serial device.
 
 White balance runs on the CRT itself and needs only the keyboard, so the CRT can be the only screen:
@@ -89,18 +94,24 @@ puts the old settings back.
 With several monitors, choose yours on the Connect page. "Show me" puts a message on it. The program stops if the service
 cable turns out to be in a different one.
 
+### Any other CRT: by hand
+
+"Adjust by hand" works with any color CRT that has its own color controls, without a service cable. The colorimeter
+looks at the screen, and the program says in big words what to do: "a little more blue". It goes back and forth between a bright and a
+dark picture until both are right. This PC can show the pictures, or the monitor itself or a console can. The names of the controls are
+filled in for the Ikegami HTM-1550R and HTM-2050R and the Sony PVM-2030 and PVM-2530. It has been tested with simulated monitors only.
+
 Backups go to `~/EasyDAS/backups`, and logs of the window to `~/EasyDAS/logs`.
 
 ## What is automatic
 
 | Adjustment | |
 |---|---|
-| White balance, drive, background, luminance: any step with x, y or Y targets | automatic |
-| G2 (black level) | you, roughly, by eye; then fine-tuned with the colorimeter |
-| Screen size, warm-up, geometry, focus, landing, convergence | you, with on-screen controls |
-| Factory preset, failure log, serial number and polarity steps | not implemented. Such procedures refuse to start |
+| White balance of every preset, and sRGB if the monitor has it | automatic |
+| Black level (G2) | you, roughly, by eye; then fine-tuned with the colorimeter. On the oldest chassis by eye only |
+| Geometry, focus, landing, convergence | not included. Someone with a copy of WinDAS can [add its procedures](docs/windas-versions.md) and do them by hand |
 
-An aged tube may no longer reach the full brightness Sony asks for, because the monitor limits its current. The program
+An aged tube may no longer reach the full brightness that is asked for, because the monitor limits its current. The program
 does not push against that limit. It aims for the highest steady brightness below it, gets the color right there, and says so
 at the end.
 
@@ -119,8 +130,9 @@ If a target is unclear or cannot be reached otherwise, the registers go back to 
   Advanced). It is loaded at login and can be switched off on the Finish page, under Advanced, or with `easydas curve off`.
   It works only on this PC: a console on the same monitor shows darker shadows.
 - The monitor is left on 6500K, with full contrast and brightness in the middle, because the curve is made for that.
-- Sony's procedure sets that current limit itself: a little above what the tube draws at 9300K white. That is left as Sony
-  has it, so the limit can move by a few steps. A backup holds the old values.
+- Sony's procedure sets that current limit itself: a little above what the tube draws at 9300K white. EasyDAS does the same,
+  so the limit can move by a few steps. A backup holds the old values. On one old chassis, N2, Sony's leaves the limits wide open
+  at the end. Here they end at the measured value, or at the old one if that was higher.
 - Sony's reset erases the sizes and positions you saved for each resolution. Here they are put back.
 - Every preset is measured again at the end. If white, black or the shadows are wrong, the program says so.
 
@@ -129,8 +141,6 @@ If a target is unclear or cannot be reached otherwise, the registers go back to 
 - Only the serial port that you choose is used. ArgyllCMS would by itself send something to every USB serial device, looking for
   instruments. That is turned off. If your colorimeter is on a serial port, as the Klein K-10 is, use the command line with
   `--option serial=COM7`.
-- Each imported WinDAS file must match the SHA-256 in `easydas/manifest.txt`, and is checked again at every start.
-  Damaged or edited files are refused. `--data FOLDER` skips this check, for development.
 - The monitor is read-only until a full register backup is on disk.
 - If the program crashes or is cut off, the next start says so, leaves a report in `~/EasyDAS/logs`, and offers the old
   settings if the monitor was left half changed.
@@ -146,16 +156,19 @@ If a target is unclear or cannot be reached otherwise, the registers go back to 
 
 ## Which monitors
 
-CRTs that Sony built, also under other names (Dell, HP, IBM, SGI, Sun, Compaq, Nokia and more), if WinDAS knows them.
+CRTs that Sony built, also under other names (Dell, HP, IBM, SGI, Sun, Compaq, Nokia and more). `easydas models` lists them.
 
 | Chassis | Examples | |
 |---|---|---|
-| CR1, procedure `cr1_wb` | HP P1130, CPD-G520 | **run on a real HP P1130** |
-| CR1, other procedures | GDM-F520, GDM-C520, CPD-G420 | not tried yet, closely related |
+| CR1 | HP P1130, CPD-G520 | run on a real HP P1130 with beta 2. With the new data only backup and restore were, yet |
+| CR1, other variants | GDM-F520, GDM-C520, CPD-G420 | not tried yet, closely related |
 | CRV, G1, G1W, N3, N3P, 19N3P | GDM-FW900, CPD-G500, Dell P992, GDM-F500, GDM-F400 | not tried yet |
-| D1, D98, D99, F99, V3, VC, 19VC | CPD-G200, CPD-G400, CPD-E440, CPD-200GS | not tried yet. No shadow curve: these lack the settings for it |
+| D1, D98, D99, F99, V3, VC, 19VC | CPD-G200, CPD-G400, CPD-E440, CPD-200GS | not tried yet |
+| N1, S1, X1, X2, N2, N2H, X2R, X2F, V2, 24W1, D1P, D1E and others, from before about 1998 | GDM-17SE2T, GDM-20SE2T, GDM-W900, CPD-200SF, CPD-220GS, HP A4331 | not tried yet. The black level is set by eye, and there is no final check and no shadow curve |
 
-Sony's flat screens are in WinDAS too. They are refused.
+With a monitor of the last row, EasyDAS first asks it for the limits of every setting that will be adjusted, and stops if one does not
+exist. The CPD-110GS, CPD-210GS, CPD-E100, HMD-A and HMD-V are not supported: they are connected in another way or need more than is
+implemented. Flat screens are not supported either.
 
 ## AI assistants
 
@@ -176,7 +189,8 @@ If this saved your CRT: [buy me a coffee](https://buymeacoffee.com/swiftfingers)
 
 ## Third-party parts
 
-- Sony's files are not part of this project. `easydas/manifest.txt` only lists their names and fingerprints.
+- Sony's files are not part of this project, and are not needed. `easydas/manifest.txt` only lists the names and fingerprints of
+  those that can be added. Sony, Trinitron and the model names are trademarks of their owners, who have nothing to do with EasyDAS.
 - `spotread` is from ArgyllCMS, by Graeme Gill, under the AGPL 3 beside it: version 2.1.2 on Windows
   (`easydas/argyll/spotread.exe`), 3.5.0 on Linux and macOS (downloaded when those are built). It runs as a
   separate program. Whoever passes the exe on must also offer its source: see [docs/releasing.md](docs/releasing.md).

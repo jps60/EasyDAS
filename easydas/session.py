@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol
 
-from . import EasyDasError, alive, backup, curve, displays
+from . import EasyDasError, alive, backup, curve, displays, importer, own
 from .colorimeters import Colorimeter
 from .datafiles import ModelData, load_model, load_model_db
 from .ecs import Monitor, SerialTransport, connect, enter_service, exit_service
@@ -18,48 +18,74 @@ from .patterns import Pattern
 from .procedure import Cancelled, Procedure, Runner, Screen
 
 
-def choose_model(root, wanted: str | None, crt: displays.Display | None) -> ModelData:
-    """Load the data for `wanted` (a .mdl name or a model name), or else for the attached CRT."""
+def choose_model(folder, wanted: str | None, crt: displays.Display | None):
+    """The model `wanted`, or else the attached CRT. folder: a WinDAS folder given on purpose, to use instead of our own data."""
+    if folder:
+        return _from_folder(folder, wanted, crt)
     if wanted:
-        try:
-            for r in load_model_db(root):
-                if r.name.lower() == wanted.lower():
-                    return load_model(root, r.mdl)
-        except EasyDasError:
-            pass  # no model list: treat it as a file name
-        return load_model(root, wanted)
+        return own.load(wanted)
     if crt is None:
         raise EasyDasError("Could not tell which monitor to use. Give its model, for example --model CPD-G520")
-    for mdl in crt.mdl_candidates:
-        try:
-            return load_model(root, mdl)
-        except EasyDasError as e:
-            if "Missing WinDAS file" not in str(e) or not str(e).lower().endswith(f"{mdl}.mdl"):
-                raise
     name = crt.edid.name.lower() if crt.edid else ""
-    hits = [r for r in load_model_db(root) if len(r.name) > 3 and r.name.lower() in name]
-    longest = max((len(r.name) for r in hits), default=0)  # P1130 fits better than P113
-    files = {r.mdl for r in hits if len(r.name) == longest}
-    if len(files) == 1:
-        return load_model(root, files.pop())
-    raise EasyDasError(f"It is not clear which WinDAS model {crt.model} is. Choose the model that is on its label")
+    hits = list(crt.models) or [m for m in own.models() if len(m) > 3 and m.lower() in name]
+    longest = max(map(len, hits), default=0)  # P1130 fits better than P113
+    hits = [m for m in hits if len(m) == longest]
+    if hits and len({own.table("models")[m][0] for m in hits}) == 1:  # several names of one monitor are no problem
+        return own.load(hits[0])
+    raise EasyDasError(f"It is not clear which model {crt.model} is. Choose the model that is on its label")
 
 
-def model_names(root) -> list[str]:
+def says_otherwise(md, crt: displays.Display | None) -> str:
+    """The chosen model needs other values than what the monitor calls itself."""
     try:
-        return [r.name for r in load_model_db(root)]
+        real = choose_model(None, None, crt)
+    except EasyDasError:
+        return ""  # it does not say, or nothing that we know
+    if not isinstance(md, own.OwnModel) or real.variant == md.variant or md.mdl_name.startswith(real.mdl_name):  # a version of it
+        return ""
+    return f"The monitor says that it is a {crt.model}. {md.mdl_name} is chosen, which needs other values"
+
+
+def _from_folder(folder, wanted, crt) -> ModelData:
+    wanted = wanted or next(iter(crt.models if crt else ()), "")
+    try:
+        for r in load_model_db(folder):
+            if r.name.lower() == wanted.lower():
+                return load_model(folder, r.mdl)
+    except EasyDasError:
+        pass  # no model list: treat it as a file name
+    if not wanted:
+        raise EasyDasError("Give the model as well: --model CPD-G520")
+    return load_model(folder, wanted)
+
+
+def sony_model(name: str) -> ModelData | None:
+    """The same model in the WinDAS files that somebody imported, for the procedures that we have none of our own for."""
+    if importer.status() is None:
+        return None
+    root = importer.data_root()
+    return next((load_model(root, r.mdl) for r in load_model_db(root) if r.name.lower() == name.lower()), None)
+
+
+def model_names(folder=None) -> list[str]:
+    if not folder:
+        return own.models()
+    try:
+        return [r.name for r in load_model_db(folder)]
     except (EasyDasError, OSError):
         return []
 
 
 FLAT_PANELS = {"aivt", "el1", "lcdtv", "slm1", "st21", "m1", "m1_box", "nt1"}  # chassis that are not CRTs
-TESTED = {"cr1_wb"}  # white balance procedures that were run on a real monitor
+TESTED: set[str] = set()  # recipes that were run on a real monitor
 
 
 def white_balance(md: ModelData) -> str | None:
-    """The model's own white balance procedure. Its name differs: cr1_wb, cr1_19wb, vc_wb_19, 17n3_wb_brd..."""
+    """The model's own white balance procedure."""
     if md.chassis.name.lower() in FLAT_PANELS:
         return None
+    if isinstance(md, own.OwnModel):
+        return md.variant
     return next((n for n in md.model.procedures if re.search(r"_\d*wb", n.lower())), None)
 
 
@@ -67,9 +93,11 @@ def say_hello(t, md: ModelData | None) -> str:
     """Does the monitor answer? Changes nothing in it. Returns what it said, for the log."""
     if md is None or md.chassis.name.upper() == "CR1":
         return "status " + backup.probe(t).hex(" ")
-    mon = Monitor(t, md.bus)
+    mon = md.open(t)
     connect(mon, md.chassis)
     regs = [h for h, r in md.bus.registers.items() if r.name.strip() in ("G2", "R_DRIVE", "CONTRAST") and r.group]
+    if isinstance(md, own.OwnModel):
+        regs = [md.role("contrast"), md.role("brightness")]
     if not regs:
         raise EasyDasError(f"There is no known way to check a {md.chassis.name} monitor")
     return ", ".join(f"{mon.name(h).strip()} {mon.read(h)}" for h in regs)
@@ -150,7 +178,8 @@ class HumanOperator:
         if s.adjust and self._hides(s):
             runner.sleep(self.PEEK)
         while True:
-            values = [(h, runner.mon.name(h), runner.mon.read(h), *runner.mon.limits(h)) for h in s.adjust]
+            values = [(h, s.labels[i] if s.labels else runner.mon.name(h), runner.mon.read(h), *runner.mon.limits(h))
+                      for i, h in enumerate(s.adjust)]
             for h in s.readbacks:
                 info += f"{runner.mon.name(h)} = {runner.mon.read(h)}  "
             with uncovered(self.display, self._hides(s)):
@@ -293,7 +322,7 @@ def calibrate(md: ModelData, mon: Monitor, procedures: list[Procedure], operator
     if not procedures:
         raise EasyDasError("No procedure was chosen")
     if md.chassis.name.lower() in FLAT_PANELS:
-        raise EasyDasError(f"{md.model.name} is not a CRT. This program is only for CRTs")
+        raise EasyDasError(f"{md.mdl_name} is not a CRT. This program is only for CRTs")
     for p in procedures:
         if bad := p.check(md):
             raise EasyDasError(f"{p.name} cannot run on this monitor:\n  " + "\n  ".join(bad))
@@ -306,7 +335,8 @@ def calibrate(md: ModelData, mon: Monitor, procedures: list[Procedure], operator
     log(f"Backup saved: {path}")
     if failed:
         log("Could not read:\n  " + "\n  ".join(failed))
-        if not ui.confirm(f"{len(failed)} settings could not be read, so the backup is incomplete. Continue?"):
+        if not ui.confirm(f"{len(failed)} settings could not be read, so the backup is incomplete. "
+                          "If something goes wrong, these cannot be put back. It is safer to stop, and to check the cable. Continue anyway?"):
             raise EasyDasError("Stopped before changing anything")
 
     if mon.glitches:
@@ -316,19 +346,25 @@ def calibrate(md: ModelData, mon: Monitor, procedures: list[Procedure], operator
                                        "Shorter wires or a better ground usually help. Continue anyway?"):
             raise EasyDasError("Stopped before changing anything")
 
+    md.prepare(mon, procedures)
     on_phase("run", 0)
-    runner = Runner(md, mon, display, operator, log, sleep)
+    runner = md.runner(mon, display, operator, log, sleep)
     runner.progress = on_step
     marker(backup_folder).write_text(f"{path}\n{os.getpid()}\n", encoding="utf-8")
     mon.allow_writes = True
     try:
-        enter_service(mon, md.chassis)
+        enter_service(mon, md.chassis, sleep)
+        md.begin(mon)
         for p in procedures:
             runner.run(p)
-        on_phase("verify", 0)
-        checks = operator.verify(runner) if hasattr(operator, "verify") else []
-        on_phase("curve", 0)
-        tone = operator.make_curve(runner) if hasattr(operator, "make_curve") else None
+        # These two set contrast and brightness the way the newer chassis want them. An older one can have registers of the same
+        # names that mean something else (127 is the most, and 22 the middle, on an N2H), so there Sony's script has the last word.
+        checks, tone = [], None
+        if not md.needs_person:
+            on_phase("verify", 0)
+            checks = operator.verify(runner) if hasattr(operator, "verify") else []
+            on_phase("curve", 0)
+            tone = operator.make_curve(runner) if hasattr(operator, "make_curve") else None
         display.hide()
         backup.restore_picture_modes(mon, md, path, log, sleep)
         marker(backup_folder).unlink(missing_ok=True)
@@ -337,10 +373,11 @@ def calibrate(md: ModelData, mon: Monitor, procedures: list[Procedure], operator
         display.hide()
         if ui.confirm_restore("The calibration did not finish, so the monitor holds a mix of old and new settings. "
                               "Put the old settings back now?"):
-            stopped.monitor = "back"  # what became of the monitor, for whoever catches this
+            stopped.monitor = "mixed"  # what became of the monitor, for whoever catches this
             mode_back()
             sleep(4)  # it takes the monitor a moment to lock, and to recall that mode's size
             put_back(md, mon, path, log, sleep, on_phase, backup_folder)
+            stopped.monitor = "back"
         else:
             stopped.monitor = "mixed"
             marker(backup_folder).unlink(missing_ok=True)
@@ -391,6 +428,10 @@ def put_back(md: ModelData, mon: Monitor, path: Path, log=print, sleep=time.slee
     except EasyDasError as e:
         raise Unfinished(f"The old settings are NOT all back: {e}. Leave the monitor on, check the cable, and put "
                          "them back again") from e
+    if r.left:
+        raise Unfinished(f"{r}. Everything else is back. Turn the monitor off and on, choose the resolution that was in use before, and "
+                         "put them back again. If the same ones differ each time and the picture is right, they are most likely "
+                         "something that the monitor measures by itself, and nothing is wrong")
     marker(backup_folder).unlink(missing_ok=True)
     curve.adopt(backup.curve_of(path))  # a curve only fits the settings that it was made for
     return r

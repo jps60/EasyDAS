@@ -1,6 +1,7 @@
 """A pretend monitor, CRT and colorimeter, for tests and for `easydas demo`.
 
-The chassis "DEMO" is made up: its registers, addresses and procedure are not Sony's.
+The chassis "DEMO" is made up, with its addresses, texts and procedure. It is written in the format of WinDAS files, and its registers
+are called the way people who know WinDAS expect, so that the import can be tested without any file of Sony's.
 """
 from __future__ import annotations
 

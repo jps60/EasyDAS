@@ -28,6 +28,8 @@ def shoot(name):
 
 assert run("--version").returncode == 0
 assert run("info").returncode == 0
+assert "GDM-FW900" in run("models").stdout  # its own data is inside
+assert "9300K" in run("show", "G1W-1", "--model", "GDM-FW900").stdout
 assert run("tool", "status").returncode == 0
 talk = "\n".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": m}) for i, m in enumerate(("initialize", "tools/list"))) + "\n"
 r = subprocess.run([exe, "mcp"], input=talk, capture_output=True, text=True, timeout=60)

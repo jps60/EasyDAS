@@ -174,6 +174,7 @@ class Chassis:
     enter_service: list[tuple[int, int]]
     exit_service: list[tuple[int, int]]
     settle_ms: int
+    lock: list[tuple[int, int]] = field(default_factory=list)  # locks the front buttons while settings are written
 
     def item(self, name: str) -> int:
         return self.items[ITEM[name] // 2]
@@ -372,6 +373,28 @@ class ModelData:
     blocks: list[StdBlock]
     bus: BusFile
     messages: Messages = field(repr=False, default=None)
+    needs_person = False  # could it run with nobody there?
+
+    def load_procedure(self, name: str):
+        from .procedure import Procedure
+
+        return Procedure.load(self.procedure_path(name))
+
+    def open(self, transport, allow_writes: bool = False):
+        from .ecs import Monitor
+
+        return Monitor(transport, self.bus, allow_writes)
+
+    def runner(self, *args):
+        from .procedure import Runner
+
+        return Runner(self, *args)
+
+    def begin(self, mon) -> None:
+        """First writes of a run."""
+
+    def prepare(self, mon, procedures) -> None:
+        """Last checks with the real monitor, before anything is written to it."""
 
     def procedure_path(self, name: str) -> Path:
         fname = name if name.lower().endswith(".prc") else name + ".prc"

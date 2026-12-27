@@ -4,7 +4,7 @@ import json
 import pytest
 
 from easydas import EasyDasError, backup
-from easydas.datafiles import TOK_A, TOK_DATA, Command, Messages, load_model
+from easydas.datafiles import TOK_A, TOK_B, TOK_DATA, Command, Messages, load_model
 from easydas.displays import Edid
 from easydas.ecs import (CommError, FormatError, Monitor, Rejected, build_packet, connect, parse_reply,
                         read_packet)
@@ -221,7 +221,7 @@ def test_model_load(md):
 
 # ------------------------------------------------------------ procedures
 def test_sums():
-    assert evaluate("V2=(V1*10+110*127)/137", {1: 99}) == (2, 109)
+    assert evaluate("V2=(V1*3+20*4)/7", {1: 99}) == (2, 53)
     assert evaluate("V3=V1-V2/2*3", {1: 10, 2: 5}) == (3, 2)
     assert evaluate("V1=V2-10", {2: 3}) == (1, -7)
     for bad in ("V1=1/0", "V1=(2", "V1=2)", "V1=2 $ 3", "V0=1", "V1=+"):
@@ -311,3 +311,70 @@ def test_find_port(monkeypatch):
     monkeypatch.setattr(session, "list_ports", lambda: [("COM7", "a")])
     with pytest.raises(EasyDasError, match="swapping"):
         session.find_port(lambda s: None, Port)
+
+
+# ---------------------------------------------------------------- chassis before CR1: each byte travels as two halves
+def older_chassis():
+    from easydas.datafiles import BusFile, Chassis, Command, Group, ModelData, ModelFile, Register, StdBlock
+    one = TOK_DATA | 2
+    commands = [Command(i, n, s, r, m) for i, (n, s, r, m) in enumerate((
+        ("none", (), (), 0), ("reg wr", (1, 0x10, TOK_A, TOK_DATA | 4), (0x50,), 2), ("reg rd", (9, 0x10, TOK_A), (0x50, TOK_DATA | 4), 2),
+        ("block wr", (1, 0x26, TOK_A, TOK_B, TOK_DATA | 8), (0x50,), 1), ("block rd", (9, 0x26, TOK_A, TOK_B), (0x50, TOK_DATA | 8), 1),
+        ("row wr", (1, 0x24, TOK_B, TOK_A, one), (0x50,), 0), ("row rd", (9, 0x24, TOK_B), (0x50, TOK_DATA | 20), 1),
+        ("save", (1, 0x7C, 0x21, 0), (0x50,), 0)))]
+    groups = [Group("none", 0, 0, 0, 0, 0, 0), Group("reg", 0, 0xC4, 0, 0, 1023, 0), Group("block", 3, 0xC0, 0, 0, 255, 0),
+              Group("row", 3, 0xC0, 0, 0, 255, 0), Group("row16", 3, 0xC4, 0, 0, 2047, 0), Group("do", 0, 0x80, 6, 0, 1, 0)]
+    regs = {h: Register(h, *r) for h, r in {
+        0x101: ("LEVEL", 1, 5, 0, 2, 5, 0, 1, 0, 0), 0x201: ("COL_B", 3, 0, 2, 4, 0, 2, 2, 0, 0),
+        0x301: ("UMT_POL", 5, 0, 0, 6, 0, 0, 3, 3, 1), 0x302: ("UMT_RATE", 5, 0, 0, 6, 0, 0, 4, 0, 0x7FF),
+        0x303: ("UMT_TALL", 5, 4, 0, 6, 0, 4, 3, 0, 0), 0x401: ("KEEP", 7, 0, 0, 0, 0, 0, 5, 0, 0)}.items()}
+    items = [0] * 70
+    items[0x14 // 2] = 0x401
+    blocks = [StdBlock("REG", 0, (0x101,), (0,), 0), StdBlock("COL", 3, (0x201,), (0,), 0),
+              StdBlock("UMT", 3, (0x301, 0x302, 0x303), (0, 0, 0), 0)]
+    return ModelData(None, "T", ModelFile("", 0, [], [], [], []), Chassis("T", "", items, {}, [], [], 0), blocks,
+                     BusFile(1, commands, groups, [], regs))
+
+
+class HalfBytes:
+    """Registers of two bytes, blocks of four, and rows that are read whole but written one byte at a time."""
+    timeout = 3.0
+
+    def __init__(self):
+        self.mem, self.out = {}, b""
+
+    def send(self, p):
+        body, data = p[:-1], b""
+        if body[:2] == bytes([1, 0x7C]):
+            self.out = b"\x50\xff"
+            return
+        head = {0x10: 3, 0x26: 4, 0x24: 4 if body[0] == 1 else 3}[body[1]]
+        size = {0x10: 2, 0x26: 4, 0x24: 10}[body[1]]
+        where = body[1], body[2], body[3] if body[1] == 0x26 else 0
+        cell = self.mem.setdefault(where, bytearray((17 * i + body[2]) % 200 for i in range(size)))
+        if body[0] == 1:
+            data = bytes(body[i] << 4 | body[i + 1] for i in range(head, len(body), 2))
+            assert len(data) == (1 if body[1] == 0x24 else size)
+            at = body[3] if body[1] == 0x24 else 0
+            cell[at : at + len(data)] = data
+        out = b"" if body[0] == 1 else bytes(x for b in cell for x in (b >> 4, b & 15))
+        self.out = b"\x50" + out + b"\xff"
+
+    def read(self, n):
+        got, self.out = self.out[:n], self.out[n:]
+        return got
+
+
+def test_restore_on_a_chassis_that_sends_half_bytes(tmp_path):
+    md, t = older_chassis(), HalfBytes()
+    mon = md.open(t, True)
+    assert backup.save_registers(mon, md, tmp_path / "b.json") == []
+    before = {k: bytes(v) for k, v in t.mem.items()}
+    mon.write(0x101, 700)
+    for row in range(3):
+        mon.write(0x201, 250, row)
+        mon.write(0x302, 0x345, row)
+        mon.write(0x303, 9, row)
+    assert mon.read(0x101) == 700 and mon.read(0x302, 2) == 0x345 and mon.read(0x201, 1) == 250
+    r = backup.restore_registers(mon, md, tmp_path / "b.json", True, lambda s: None, lambda s: None)
+    assert not r.left and {k: bytes(v) for k, v in t.mem.items()} == before

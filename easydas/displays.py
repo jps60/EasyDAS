@@ -15,7 +15,7 @@ from . import EasyDasError
 # EDID ids of rebadged Sony monitors whose EDID may carry no name. The second item lists the
 # .mdl files to use, best first.
 KNOWN = {
-    "HWP12D3": ("HP P1130", ("9358", "9328")),  # P4819 is HP's product number for the P1130
+    "HWP12D3": ("HP P1130", ("P1130",)),  # P4819 is HP's product number for the P1130
 }
 
 
@@ -72,7 +72,7 @@ class Display:
         return self.edid.name or KNOWN.get(self.edid.id, (self.edid.id,))[0]
 
     @property
-    def mdl_candidates(self) -> tuple[str, ...]:
+    def models(self) -> tuple[str, ...]:
         return KNOWN.get(self.edid.id, ("", ()))[1] if self.edid else ()
 
 

@@ -1,9 +1,17 @@
-# Which WinDAS works with EasyDAS
+# Adding Sony's other procedures
+
+EasyDAS does white balance with its own data. **Nobody needs WinDAS for that.** But WinDAS also has procedures for geometry, focus,
+landing and convergence. If you have a copy, add it under Advanced, "Sony's other procedures", or with `easydas import WINDAS.zip`. You
+then find them in the list of procedures, and do them by hand with on-screen controls. Steps for the factory preset, the failure log,
+the serial number and polarity are not implemented: procedures that have them refuse to start. Each file must match the SHA-256 in
+`easydas/manifest.txt`, and is checked again at every start. WinDAS itself is never run.
+
+## Which WinDAS works
 
 **WinDAS 11.690.126, of 1 November 2002.** It is the only release that EasyDAS accepts, and the only one we could find in
 circulation (searched December 2026).
 
-Sony keeps its own list of releases in `windas.rls`. It has 27 entries, from "CR1 Beta" (October 2000) to 11.690.126. We
+Sony keeps its own list of releases in `windas.rls`. It has 27 entries, from October 2000 to 11.690.126. We
 found none of the earlier 26 for download, and no sign of a later one. That does not prove there are none: a copy from
 a service center could be different. EasyDAS reads the number from that file and names it if it refuses a copy.
 
@@ -32,8 +40,7 @@ EasyDAS neither runs nor checks `windas.exe`, so both are fine.
 
 ## What does not work
 
-- **Sony DAS**, the older DOS programs (`dasv35.zip`, `dasjn102.zip` and so on, in `SonyDAS.zip`): another format, for older
-  monitors.
+- **SonyDAS**, the older DOS program. EasyDAS has its own data for the white balance of those monitors, and does not read its files.
 - **Sony's installer itself.** Run it or unpack it with 7-Zip first, then choose the folder that contains `mdlsel.ins`.
 - **Edited or damaged copies.** Files that differ are left out, because their values would be written to a monitor.
 

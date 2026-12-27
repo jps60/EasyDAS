@@ -200,6 +200,23 @@ class Monitor:
         g = self.bus.groups[self.reg(handle).group]
         return min(g.min, g.max), max(g.min, g.max)
 
+    def ask(self, cmd: Command) -> bytes:
+        """Send a question that is no register, and return the data of the reply."""
+        for i in range(self.TRIES):
+            self.packets += 1
+            try:
+                return transact(self.t, cmd, self.bus.ecs_type)
+            except (CommError, FormatError):
+                self.glitches += 1
+                if i == self.TRIES - 1:
+                    raise
+
+    def _carries(self, cmd: Command) -> int:
+        """How many bytes of data a command takes. Older chassis send each as two halves, and their files count those."""
+        if self.bus.ecs_type == 2:
+            return cmd.data_len
+        return sum(((t & 0xFFF) + 1) // 2 for t in cmd.send if t & TOK_DATA)
+
     def _transact(self, r: Register, cmd_id: int, a: int, row: int | None, data=b"") -> bytes:
         g = self.bus.groups[r.group]
         if not 0 < cmd_id < len(self.bus.commands):
@@ -246,6 +263,16 @@ class Monitor:
         split = self.bus.groups[r.group].is_16bit and self.bus.commands[r.read_cmd].mode == 0
         return raw.to_bytes(2, "big") if split else data
 
+    def _by_byte(self, r: Register) -> bool:
+        """Is it read as a whole row, but written one byte at a time?"""
+        read, write = self.bus.commands[r.read_cmd], self.bus.commands[r.write_cmd]
+        return read.mode == 1 and write.mode == 0 and self._carries(write) == 1
+
+    def part(self, handle: int, data: bytes) -> bytes:
+        """What write_cell would really write of these bytes."""
+        r = self.reg(handle)
+        return data[r.read_off : r.read_off + (2 if self.bus.groups[r.group].is_16bit else 1)] if self._by_byte(r) else data
+
     def write_cell(self, handle: int, data: bytes, row: int | None = None) -> None:
         r = self.reg(handle)
         if not self.allow_writes:
@@ -256,8 +283,11 @@ class Monitor:
         if self.bus.groups[r.group].is_16bit and cmd.mode == 0 and len(data) == 2:
             self._transact(r, r.write_cmd, r.write_a, row, data[:1])
             self._transact(r, r.write_cmd, r.write_a + 1, row, data[1:])
-        elif cmd.data_len == len(data):
+        elif self._carries(cmd) == len(data):
             self._transact(r, r.write_cmd, r.write_a, row, data)
+        elif self._by_byte(r):
+            for i, v in enumerate(self.part(handle, data)):
+                self._transact(r, r.write_cmd, r.write_a + i, row, bytes([v]))
         else:
             raise EasyDasError(f"{r.name}: read and write layouts differ")
 
@@ -319,7 +349,7 @@ class Monitor:
         payload = raw.to_bytes(width, "big")
         if cmd.mode == 1:
             block = bytearray(buf)
-            if len(block) != cmd.data_len or r.write_off + width > len(block):
+            if len(block) != self._carries(cmd) or r.write_off + width > len(block):
                 raise EasyDasError(f"{r.name}: block read and write layouts differ")
             block[r.write_off : r.write_off + width] = payload
             self._transact(r, r.write_cmd, r.write_a, row, bytes(block))
@@ -327,7 +357,7 @@ class Monitor:
             self._transact(r, r.write_cmd, r.write_a, row, payload[:1])
             self._transact(r, r.write_cmd, r.write_a + 1, row, payload[1:])
         else:
-            data = bytearray(max(cmd.data_len, r.write_off + width))
+            data = bytearray(max(self._carries(cmd), r.write_off + width))
             data[r.write_off : r.write_off + width] = payload
             self._transact(r, r.write_cmd, r.write_a, row, bytes(data))
 
@@ -383,9 +413,10 @@ def connect(mon: Monitor, chassis, sleep=time.sleep) -> None:
         mon.allow_writes = before
 
 
-def enter_service(mon: Monitor, chassis) -> None:
+def enter_service(mon: Monitor, chassis, sleep=time.sleep) -> None:
     """Lock the monitor's front buttons so they cannot interfere."""
     _switch(mon, chassis.item("key"), False)
+    _run_list(mon, chassis.lock, sleep)
 
 
 def exit_service(mon: Monitor, chassis, sleep=time.sleep) -> None:

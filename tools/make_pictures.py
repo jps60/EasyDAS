@@ -1,7 +1,7 @@
 """Makes the pictures of the README: python tools/make_pictures.py LOG
 
 LOG is the log of a finished white balance (~/EasyDAS/logs). The real window is filled with what that run measured, off
-screen: nothing is opened, no port, no colorimeter and no monitor. Needs Pillow, Windows, and the imported WinDAS files.
+screen: nothing is opened, no port, no colorimeter and no monitor. Needs Pillow and Windows.
 """
 import base64
 import ctypes
@@ -145,7 +145,7 @@ def screenshots(log: list[str], home: Path) -> None:
     root.tk.call("tk", "scaling", SCALE * 96 / 72)
     gui.App._place_window = lambda self: None
     app = gui.App(root, SimpleNamespace(data=None, model=None))
-    app.names = app.names or ["HP P1130"]
+    stages = gui.stages_of(app.md.load_procedure(app.md.variant), app.md)
 
     def shot(name, height, details=()):
         root.geometry(f"{app.px(1060)}x{app.px(height)}+0+0")
@@ -165,15 +165,15 @@ def screenshots(log: list[str], home: Path) -> None:
     shot("connect", 740, [answers])
 
     app.busy, app.page = "calibrate", "calibrate"
-    app.run_state = dict(title="White Balance Adjustment", stage=1, phase="run", stages=True, doing="G2", since=time.time() - 65)
-    app.asking = ("action", SimpleNamespace(title="G2", lines=[], trouble=""), [], {})
+    app.run_state = dict(title="White balance", stage=1, phase="run", stages=stages, doing="Black level", since=time.time() - 65)
+    app.asking = ("action", SimpleNamespace(title="Black level", stage="black level", kind="eye", labels=[], lines=[], trouble=""), [], {})
     app.g2_seen = app.asking[1]
     app.g2_help = True
     shot("black-level", 760)
 
     i = next(i for i, t in enumerate(log) if "[187, 173, 255] -> " in t)
     app.asking, tail = None, [t for t in log[:i + 1] if re.match(r"\d\d:\d\d:\d\d", t)]
-    app.run_state.update(stage=3, doing="Drive (6500K)", since=time.time() - 640, reading=reading(log[i]),
+    app.run_state.update(stage=3, doing="White, 6500K", since=time.time() - 640, reading=reading(log[i]),
                          goal=autocal.Target((0.313, 0.005), (0.329, 0.005), (97, 2)))
     shot("running", 560, tail)
 

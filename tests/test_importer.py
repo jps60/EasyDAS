@@ -26,7 +26,7 @@ def folder(top, files):
 
 def test_folder(tmp_path, store):
     assert importer.status(store) is None
-    with pytest.raises(EasyDasError, match="not been imported"):
+    with pytest.raises(EasyDasError, match="No WinDAS files were imported"):
         importer.data_root(store=store)
     # Other cases in names, extra files, and a folder above the right one
     src = folder(tmp_path / "copy" / "old stuff", {n.upper(): d for n, d in FILES.items()} | {"windas.exe": b"MZ"})
@@ -87,7 +87,7 @@ def test_real_manifest():
     assert len(want) == 787 and importer.MARKER in want and all(len(d) == 64 for d in want.values())
 
 
-RLS = b"\x1c\0\0\0CR1 Beta\0Miyano\0\0" + b"2000/10/20 10:26\0" + b"11.690.126\0\0\0Sasaki\0\0\0" + b"2002/11/01 12:42\0\0"
+RLS = b"\x1c\0\0\0First one\0Nobody\0\0" + b"2001/02/03 04:05\0" + b"11.690.126\0\0\0Nobody\0\0\0" + b"2003/04/05 06:07\0\0"
 
 
 def test_version_from_sonys_own_list():

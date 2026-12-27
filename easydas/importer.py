@@ -22,7 +22,7 @@ MANIFEST = Path(__file__).with_name("manifest.txt")
 STORE = Path.home() / "EasyDAS" / "chassis.zip"
 MARKER = "mdlsel.ins"  # lies at the top of every WinDAS folder
 KNOWN = "11.690.126"  # the release that manifest.txt is made from; see docs/windas-versions.md
-MAX_SIZE = 4_000_000  # far more than any real file; stops an archive that unpacks to gigabytes
+MAX_SIZE = 4_000_000  # more than any real file; stops an archive that unpacks to gigabytes
 
 
 @dataclass
@@ -69,8 +69,8 @@ def _nothing_here(source: Path, names: list[str]) -> str:
         return (f"{source.name} holds Sony's installer, not an installed WinDAS. Run the installer, or unpack it with 7-Zip, "
                 f"then choose the folder that contains {MARKER}")
     if any(re.fullmatch(r"das\w+\.(zip|exe)", b) for b in base):
-        return (f"{source.name} holds the older DOS programs called DAS. They have other files, for older monitors, and cannot be "
-                "used here. This program needs WinDAS")
+        return (f"{source.name} holds the older DOS programs called DAS. EasyDAS has its own data for "
+                "those monitors and does not need them. Only WinDAS can be added here")
     return (f"There is no WinDAS folder in {source}. Look for the one that contains {MARKER}, next to "
             "folders called data and WinDAS")
 
@@ -106,6 +106,16 @@ def _compare(files: dict, want: dict[str, str]):
         else:
             good[name] = data
     return good, missing, different
+
+
+def _keep(store: Path, files: dict[str, bytes]) -> None:
+    store.parent.mkdir(parents=True, exist_ok=True)
+    part = store.with_suffix(".part")
+    with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as out:
+        for name, data in files.items():
+            out.writestr(name, data)
+    os.replace(part, store)
+    _checked.pop(store, None)
 
 
 def import_from(source: Path | str, store: Path | None = None, check: Callable[[], None] = lambda: None) -> Report:
@@ -145,13 +155,7 @@ def import_from(source: Path | str, store: Path | None = None, check: Callable[[
     if have and have.good > len(good):
         raise EasyDasError(f"That copy is less complete ({len(good)} files) than the one already imported "
                           f"({have.good}). Nothing was changed")
-    store.parent.mkdir(parents=True, exist_ok=True)
-    part = store.with_suffix(".part")
-    with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as out:
-        for name, data in good.items():
-            out.writestr(name, data)
-    os.replace(part, store)
-    _checked.pop(store, None)
+    _keep(store, good)
     return Report(where, len(good), len(want), missing, different)
 
 
@@ -177,12 +181,11 @@ def status(store: Path | None = None) -> Report | None:
 
 
 def data_root(folder: Path | str | None = None, store: Path | None = None):
-    """Where to read chassis data: the imported files, or a folder given on purpose, which is not verified."""
+    """Where to read Sony's files: the imported ones, or a folder given on purpose, which is not verified."""
     if folder:
         return Path(folder)
     store = store or STORE
     if status(store) is None:
         raise EasyDasError("The imported WinDAS files are damaged. Import them again" if store.exists() else
-                          "Sony's WinDAS files have not been imported yet. Use the WinDAS files page, or: "
-                          "easydas import FOLDER_OR_ZIP")
+                          "No WinDAS files were imported. Add them under Advanced, or: easydas import FOLDER_OR_ZIP")
     return zipfile.Path(store)

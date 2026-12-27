@@ -23,9 +23,9 @@ puts the old settings back. A calibration that is still running when the two hou
 
 These rules are in the program, not in the instructions for the assistant:
 
-- Only settings that a person adjusts in Sony's own procedures can be written, within Sony's limits. The current limiter
-  and the emergency shutdown (`ABL_...`) cannot be written by an assistant at all. A white balance does set them, the way
-  Sony's procedure does.
+- Only settings that the white balance of this model adjusts can be written, within their limits. The current limiter
+  and the emergency shutdown (`limit...`) cannot be written by an assistant at all. A white balance does set them, the way
+  the white balance does.
 - A full backup is made before the first change. If the assistant or the PC dies, EasyDAS offers it at its next start.
 - The serial port is never guessed.
 - Every call is in `~/EasyDAS/logs/ai-DATE.txt`, and is shown in Details while the window is open.

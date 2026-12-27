@@ -21,7 +21,7 @@ easydas = "easydas.cli:main"
 packages = ["easydas", "easydas.colorimeters"]
 
 [tool.setuptools.package-data]
-easydas = ["manifest.txt", "argyll/*"]
+easydas = ["manifest*.txt", "argyll/*", "data/**/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

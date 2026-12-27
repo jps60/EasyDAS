@@ -9,3 +9,7 @@ backups/
 chassis.zip
 *.mdl
 *.prc
+sonydas.zip
+*.STP
+*.stp
+*.DB

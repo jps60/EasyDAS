@@ -17,7 +17,7 @@ cp build/bin/spotread build/argyll/ && cp build/License.txt build/argyll/ && chm
 
 printf 'import sys\nfrom easydas.cli import main\nsys.exit(main())\n' > build/start.py
 common=(--noconfirm --clean --name EasyDAS --paths . --specpath build --workpath build/work --distpath dist
-        --add-data "$PWD/easydas/manifest.txt:easydas" --add-data "$PWD/build/argyll/License.txt:easydas/argyll"
+        --add-data "$PWD/easydas/manifest.txt:easydas" --add-data "$PWD/easydas/data:easydas/data" --add-data "$PWD/build/argyll/License.txt:easydas/argyll"
         --add-binary "$PWD/build/argyll/spotread:easydas/argyll" --exclude-module PIL
         --hidden-import easydas.sim --hidden-import easydas.gui)
 

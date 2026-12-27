@@ -1,5 +1,6 @@
 """More than one monitor: which one is meant, and which curve belongs to it."""
 import json
+import time
 
 import pytest
 
@@ -98,7 +99,12 @@ def test_names_are_held_until_let_go():
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     assert p.stdout.readline().strip() == "True" and locks.held(name) and locks.hold(name) is None
     p.kill()
+    p.stdin.close()  # in a virtual environment on Windows, only a launcher was killed: this ends the real one
     p.wait()
+    for _ in range(50):
+        if not locks.held(name):
+            break
+        time.sleep(0.1)
     assert not locks.held(name) and locks.hold(name)
 
 
