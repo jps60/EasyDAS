@@ -553,7 +553,7 @@ class ByHand:
             return Reading.from_xyY(x, y, peak)
         if not self.own and p and p.number in (3, 10):
             return Reading.from_xyY(0.31, 0.33, 100 if p.number == 3 else 0.01)
-        time.sleep(0.1)  # a real one is much slower still, and the window has to keep up
+        PAUSE.wait(0.1)  # a real one is much slower still, and the window has to keep up
         now = self.app.g_now
         a = now["advice"]
         shows = now["stage"] if self.own else "bright" if p.ire == 100 else "dark"  # what is on the screen: the window may lag behind
