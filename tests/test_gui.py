@@ -7,11 +7,12 @@ import tkinter as tk
 
 import pytest
 
-from easydas import autocal, chime, colorimeters, colors, displays, gui, own, session
+from easydas import autocal, chime, colorimeters, colors, displays, gui, guide, own, session
 from easydas.colorimeters import Reading
 from easydas.datafiles import load_model
 from easydas.ecs import Monitor
 from easydas.patterns import Pattern
+from easydas.procedure import Cancelled
 from easydas.sim import START, SimColorimeter, SimDisplay, SimTransport, build_demo
 
 CRT = displays.Display("X", (0, 0, 640, 480), 85, True,
@@ -552,12 +553,35 @@ class ByHand:
             return Reading.from_xyY(x, y, peak)
         if not self.own and p and p.number in (3, 10):
             return Reading.from_xyY(0.31, 0.33, 100 if p.number == 3 else 0.01)
+        time.sleep(0.1)  # a real one is much slower still, and the window has to keep up
         now = self.app.g_now
         a = now["advice"]
-        if a and now["stage"] == self.stage and not a.good and a.turns:
+        shows = now["stage"] if self.own else "bright" if p.ire == 100 else "dark"  # what is on the screen: the window may lag behind
+        if a and now["stage"] == self.stage == shows and not a.good and a.turns:
             self.knobs.turn(self.stage, a.turns[0])
-        self.stage = now["stage"]
+        self.stage = shows
         return self.knobs.look(self.stage)
+
+
+def test_a_second_enter_does_not_skip_the_next_picture(app):
+    s = guide.Session(guide.KINDS[0], (0.313, 0.329))
+    app._guide_setup()
+    app.busy, seen = "guide", []
+
+    def measure():
+        seen.append(s.stage)
+        app.g_now = {"stage": "bright"}  # the window lags behind and never gets to the dark one
+        app._guide_next()
+        if len(seen) == 12:
+            app.stop.set()
+        return Reading.from_xyY(0.313, 0.329, 100) if s.stage == "bright" else Reading.from_xyY(0.35, 0.33, 5)
+    try:
+        with pytest.raises(Cancelled):
+            app._guide_loop(s, measure, lambda at: None, lambda text: None, False)
+    finally:
+        app.busy = ""
+        app.stop.clear()
+    assert seen == ["bright"] + ["dark"] * 11
 
 
 @pytest.mark.parametrize("own", [False, True])

@@ -117,6 +117,7 @@ class GuidePage:
 
     def _guide_next(self):
         if self.busy == "guide" and not self.asking:
+            self.g_next_from = self.g_now["stage"]
             self.g_next.set()
 
     def _guide_message(self, now) -> bool:
@@ -227,6 +228,9 @@ class GuidePage:
             note(a.text + ("     Enter: go on" if s.settled else ""))
             self.stop.wait(0.03)  # however fast the colorimeter is, the window has to keep up
             if not self.g_next.is_set():
+                continue
+            if self.g_next_from != s.stage:  # pressed for the picture before this one, which the window still showed
+                self.g_next.clear()
                 continue
             self._check_stop()
             was = s.stage
