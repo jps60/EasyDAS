@@ -3,7 +3,7 @@ Calibrates Sony-chassis CRT monitors with a colorimeter.
 
 BEFORE YOU START
   * This Linux version has never been used with a real CRT yet. It is made
-    from the Windows version, which has. Use it at your own risk, and keep
+    from the Windows version, which has, in beta 2. Use it at your own risk, and keep
     the backups that it makes.
   * A CRT holds lethal voltage inside, also when it is unplugged.
 

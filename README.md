@@ -6,12 +6,11 @@ Service calibration for Sony-chassis CRT monitors, driven by a colorimeter.
 
 ## ⬇ Download
 
-> **These downloads are still beta 2, which needs your own copy of Sony's WinDAS.** This page already describes the next version, which
-> brings its own data. Until it is released, you can only get it by running it from the source.
+**You do not need WinDAS or any other file of Sony's.** Beta 1 and 2 did; since beta 3 everything for the white balance is inside.
 
 | | | |
 |---|---|---|
-| **[Windows](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS.zip)** | Windows 10 or 11 | used on a real CRT, on Windows 10 |
+| **[Windows](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS.zip)** | Windows 10 or 11 | tried with a real CRT, on Windows 10 |
 | **[macOS, Apple silicon](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS-macOS-Apple-silicon.zip)** | macOS 11 or later | new, never used with a real CRT yet |
 | **[macOS, Intel](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS-macOS-Intel.zip)** | macOS 10.13 or later | new, never used with a real CRT yet |
 | **[Linux](https://github.com/jps60/EasyDAS/releases/latest/download/EasyDAS-linux.tar.gz)** | 64-bit Intel or AMD, X11 session | new, never used with a real CRT yet |
@@ -29,10 +28,10 @@ The protocol was worked out by [WinDAS-Decomp](https://github.com/Shank-Mods/Win
 [SonyDAS-Decomp](https://github.com/Shank-Mods/SonyDAS-Decomp). EasyDAS contains no files, texts or program code of Sony's:
 [where its data comes from](docs/own-data.md).
 
-> **This is a beta.** Beta 2 was run from start to end on one monitor, an HP P1130 (CR1 chassis), with Sony's files. Since then the
-> program has its own data and recipes. Those were compared with Sony's for every model and run on simulated monitors. On the real P1130, reading, backup and
-> restore were tried with them, but **no calibration yet**. It makes a full backup first and offers to put it back if anything goes wrong, but wrong values can still leave
-> a monitor badly misadjusted.
+> **This is a beta, and beta 3 has not calibrated a real monitor yet.** Beta 2 did, from start to end, on an HP P1130 (CR1 chassis)
+> with Sony's files. Beta 3 has its own data and recipes instead. They were compared with Sony's for every model and run on simulated
+> monitors. On the real P1130, only reading, backup and restore were tried with them. The program makes a full backup first and offers
+> to put it back if anything goes wrong, but wrong values can still leave a monitor badly misadjusted.
 > Use it at your own risk, keep the backups, and please [report how it went](../../issues).
 
 > **Danger:** a CRT holds lethal voltage inside, also when it is unplugged. On some models the service connector can only be
@@ -160,7 +159,7 @@ CRTs that Sony built, also under other names (Dell, HP, IBM, SGI, Sun, Compaq, N
 
 | Chassis | Examples | |
 |---|---|---|
-| CR1 | HP P1130, CPD-G520 | run on a real HP P1130 with beta 2. With the new data only backup and restore were, yet |
+| CR1 | HP P1130, CPD-G520 | a real HP P1130 was calibrated with beta 2. With beta 3, only backup and restore were tried on it so far |
 | CR1, other variants | GDM-F520, GDM-C520, CPD-G420 | not tried yet, closely related |
 | CRV, G1, G1W, N3, N3P, 19N3P | GDM-FW900, CPD-G500, Dell P992, GDM-F500, GDM-F400 | not tried yet |
 | D1, D98, D99, F99, V3, VC, 19VC | CPD-G200, CPD-G400, CPD-E440, CPD-200GS | not tried yet |

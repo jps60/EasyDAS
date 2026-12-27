@@ -1,0 +1,29 @@
+EasyDAS for Windows (beta 3)
+Calibrates Sony-chassis CRT monitors with a colorimeter.
+
+BEFORE YOU START
+  * This is a beta. Beta 2 calibrated one real monitor, an HP P1130. Beta 3
+    has new data and recipes. With those, no real monitor has been
+    calibrated yet: only backup and restore were tried on the P1130.
+    Use it at your own risk, and keep the backups that it makes.
+  * A CRT holds lethal voltage inside, also when it is unplugged. If the
+    service connector is behind a cover and you have never worked on a CRT,
+    ask somebody who has.
+
+YOU NEED
+  * a colorimeter that ArgyllCMS supports (i1Display, Spyder, DTP94...)
+  * a USB to TTL serial adapter on the monitor's service connector.
+    Never an RS-232 (9-pin) cable: its voltage is wrong.
+
+You do not need WinDAS or other files of Sony's any more.
+
+START
+  1. Unpack this folder. Do not run the program from inside the zip.
+  2. Double-click EasyDAS.exe. It is not signed, so Windows warns about it:
+     choose "More info", then "Run anyway".
+  3. Follow the steps in the window.
+
+Full instructions, wiring and help:  https://github.com/jps60/EasyDAS
+Tell us how it went, good or bad:    https://github.com/jps60/EasyDAS/issues
+
+The ArgyllCMS source code is next to this download on the release page.

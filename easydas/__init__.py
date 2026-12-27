@@ -1,5 +1,5 @@
 """Colorimeter-driven service calibration for Sony-chassis CRT monitors."""
-__version__ = "0.1.0-beta.2"
+__version__ = "0.1.0-beta.3"
 
 
 def clean_env() -> dict[str, str]:
